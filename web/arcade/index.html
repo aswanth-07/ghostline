@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ghostline: a stealth heist played by a neural network</title>
+<meta name="description" content="A pixel-art stealth heist where a trained recurrent neural network plays by exactly the same rules you do. Watch the AI crack six facilities live in your browser, or take the controls yourself.">
+<meta name="theme-color" content="#07070d">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Ghostline: watch a neural network pull off a pixel-art heist">
+<meta property="og:description" content="Six facilities, cameras, guards and drones. A 1.45M-parameter recurrent policy runs live in your browser on the same deterministic rules as you. Watch it, or try to beat it.">
+<meta property="og:image" content="https://ghostline-rho.vercel.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Ghostline pixel-art facility with the AI runner evading a guard's vision cone">
+<meta property="og:url" content="https://ghostline-rho.vercel.app/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+html,body{margin:0;height:100%;background:#07070d;overflow:hidden;overscroll-behavior:none}
+body{position:fixed;inset:0;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font:16px/1.4 ui-monospace,Menlo,Consolas,monospace;color:#e8e8f0}
+#screen{position:absolute;left:0;top:0;image-rendering:pixelated;image-rendering:crisp-edges;outline:none;touch-action:none}
+#crt{position:absolute;pointer-events:none;display:none}
+#crt.on{display:block;background:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,0) calc(var(--px) * .5),rgba(0,0,0,.2) calc(var(--px) * .5),rgba(0,0,0,.2) var(--px));box-shadow:inset 0 0 12vmin rgba(0,0,0,.55)}
+#boot{position:absolute;inset:0;display:grid;place-items:center;color:#6fe5ff;letter-spacing:.3em;font-weight:700;font-size:14px;text-transform:uppercase}
+#boot span{animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+noscript{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
+@media (prefers-reduced-motion:reduce){#boot span{animation:none}}
+</style>
+</head>
+<body>
+<div id="boot" aria-hidden="true"><span>Loading Ghostline</span></div>
+<canvas id="screen" tabindex="0" aria-label="Ghostline game screen"></canvas>
+<div id="crt" aria-hidden="true"></div>
+<main class="sr">
+<h1>Ghostline</h1>
+<p>A pixel-art stealth heist game. Steal the data quota from a procedurally generated facility, avoid cameras, guards and response drones, and reach the extraction relay. A trained recurrent neural network can play every mission live in your browser, using exactly the same rules and the same information a human player gets.</p>
+<p>Keyboard: arrow keys or WASD to move, Shift to dash, Space for the disruption pulse, Escape to pause, Enter to confirm. Touch screens get an on-screen stick and buttons.</p>
+<p><a href="https://github.com/aswanth-07/ghostline">Source code and training evidence on GitHub</a></p>
+<p id="announce" aria-live="polite"></p>
+</main>
+<noscript>Ghostline needs JavaScript to run the game.</noscript>
+<script src="{{APP}}" defer></script>
+</body>
+</html>

@@ -27,7 +27,7 @@ Ghostline is a single-player pixel-art stealth game set in procedurally generate
 
 Touch controls include an on-screen stick plus dash, pulse, and pause buttons. The local game also supports remappable controls, contrast options, reduced motion, sound captions, and an optional timer assist.
 
-Open Agent Lab locally or choose Agent Takeover in the browser to watch the trained runner. The policy follows the same rules and receives only player-visible information. You can take control again from the browser toolbar.
+In the browser, choose Watch the AI to see the trained runner play one of six themed sectors, or open Agent Lab locally. The policy follows the same rules and receives only player-visible information. Press Take control (or T) at any time to finish the run yourself, or hand a run of yours to the agent.
 
 ## Six security levels
 
@@ -42,7 +42,7 @@ A level sets the security, quota, and time limit. A map seed identifies one faci
 | **5** | **Lockdown** | Response drones deploy when trace reaches its maximum | 7 | 3:25 |
 | **6** | **Ghostline** | Dense security and drones that deploy at a lower trace threshold | 8 | 3:45 |
 
-A successful escape in the local Play Levels menu unlocks the next level. The browser mission selector and Agent Lab let you choose any of the six. Each level generates many layouts rather than loading one fixed map.
+A successful escape in the local Play Levels menu unlocks the next level. The browser sector select and Agent Lab let you choose any of the six, and the browser can also generate a random facility at any level. Each level generates many layouts rather than loading one fixed map.
 
 ## Run locally
 
@@ -84,15 +84,15 @@ The policy receives structured versions of information shown through the player'
 | [Environment](src/ghostline/env_v1.py) | Provides the public `GhostlineEnv-v1` Gymnasium interface |
 | [Model](src/ghostline/model.py) | Combines a local-grid convolution, masked entity attention, and a 384-unit gated recurrent unit |
 | [Presentation](src/ghostline/presentation.py) and [app](src/ghostline/app.py) | Draws the game and handles controls, progression, menus, and Agent Lab |
-| [Browser build](web/) | Runs the Pygbag and WebAssembly simulation and loads ONNX Runtime Web only when policy control is requested |
+| [Browser arcade](web/arcade/) | Runs a JavaScript port of the rules, observations and policy in the page, checked against the Python package, with a pixel-art renderer and synthesised sound |
 | [Benchmarks](benchmarks/) | Stores episode records, training history, export parity results, and the final-test ledger |
 
 The design follows four release constraints:
 
-- Play and learning use one simulation. Rendering stays outside the rules engine, which allows headless training without a second copy of the game rules.
+- Play and learning use one simulation. Rendering stays outside the rules engine, which allows headless training. The browser arcade carries a JavaScript copy of the rules, and a parity suite checks it against the Python package on recorded levels and runs.
 - The policy sees no privileged live enemy coordinates. This keeps matched-map comparisons tied to information a player could observe.
 - Six source modules are fingerprinted, including the simulation, environment adapter, and scripted policy. Changing them would invalidate the released model and its evidence.
-- The browser ships the 32-bit floating-point ONNX model. An 8-bit quantized candidate was smaller but changed actions during parity testing.
+- The browser ships the 32-bit floating-point weights of the ONNX model unchanged. An 8-bit quantized candidate was smaller but changed actions during parity testing.
 
 ## Policy results
 
@@ -132,7 +132,7 @@ Historical APIs and evidence use the field name `tier` for the level number. The
 
 - [Architecture](wiki/implementation.md): simulation boundaries and the observation contract
 - [Training and evaluation](wiki/training.md): data collection, rejected experiments, and evidence
-- [Browser deployment](wiki/web-deployment.md): static builds and browser verification
+- [Browser deployment](wiki/web-deployment.md): the browser arcade, how its port is verified, and the classic Pygbag build
 - [Contributing](CONTRIBUTING.md): bug reports, development setup, and compatibility requirements
 - [Changelog](CHANGELOG.md): release history
 

@@ -1,8 +1,91 @@
 # Web and Vercel deployment
 
-Ghostline's browser release is a static Pygbag 0.9.3 build. The deterministic Python simulation runs in WebAssembly, while the selected recurrent policy is lazy-loaded through ONNX Runtime Web 1.27.0. Human play remains available if the manifest, runtime, model, WebGPU initialization, or WASM initialization fails.
+Ghostline's deployed website is the browser arcade in `web/arcade`: a static, dependency-free JavaScript build that runs the released rules and the released policy entirely in the page. It replaces the earlier Pygbag build as the Vercel target because it starts playing after roughly 85 KB of gzip-compressed HTML and JavaScript instead of a 38 MB Python runtime. The Pygbag build is still in the repository and can be built locally; it is described at the end of this page.
 
-## Architecture
+## Browser arcade
+
+### What it is
+
+The arcade is a pixel-art presentation of the unchanged game. Visitors can watch the released policy play, take control mid-run, or play from the start with the keyboard or touch controls. Six sectors pair one fixed contract each with a visual theme:
+
+| Sector | Theme | Level | Seed | Recorded agent run |
+|---|---|---:|---:|---|
+| 01 | Skyline Offices | 1 | 1,000,001 | success, 19.2 s |
+| 02 | Neon Arcade | 2 | 1,008,017 | success, 17.4 s |
+| 03 | Greenhouse Lab | 3 | 1,016,006 | success, 23.4 s |
+| 04 | Cryo Vault | 4 | 1,024,014 | success, 25.5 s |
+| 05 | Ember Foundry | 5 | 1,032,013 | success, 28.8 s |
+| 06 | Ghostline Core | 6 | 1,040,011 | success, 29.9 s |
+
+The contracts come from the validation seed namespace. `scripts/select_web_showcase.py` runs the ONNX policy over validation seeds for one level and prints each outcome; the sectors were chosen from those runs. A seventh entry generates a random facility at any level. The agent is not guaranteed to succeed there, and the page says so.
+
+Themes, lighting, sprites, particles and sound are presentation only. They never enter the simulation or the observation.
+
+### How the port is kept exact
+
+`web/arcade/src/core` re-implements the parts of the Python package the game depends on:
+
+- `pcg64.js`: numpy's `SeedSequence`, `PCG64` and the `Generator` methods the level generator calls (`integers`, `random`, `uniform`, `shuffle`), including numpy's buffered 32-bit draws and Lemire bounded integers.
+- `pymath.js`: CPython 3.13 `math.hypot` (its own correctly rounded vector norm, not the platform `hypot`), Python float floor division and modulo, and round-half-even.
+- `generation.js`, `simulation.js` and `observation.js`: line-for-line ports of `generation.py`, `simulation.py` and `GhostlineEnv._observation`, including the environment's step semantics. Masked actions keep only their movement, the mask is checked once per decision, the sticky objective terminal is updated at reset and at each 6-tick decision boundary, and presentation reads it through a non-mutating accessor.
+- `policy.js`: the forward pass of `models/ghostline-policy.onnx` (three convolutions, MLP encoders, masked attention pooling, LayerNorm, a 384-unit GRU with the ONNX `z, r, h` gate order and `linear_before_reset`, and the actor and critic heads).
+
+numpy float32 arithmetic is reproduced with `Math.fround`. For addition, subtraction, multiplication, division and square root, computing in double precision and rounding once to float32 gives the correctly rounded float32 result. Promotion follows numpy 2 (NEP 50): a float32 array multiplied by a Python float stays float32, but multiplied by a numpy float64 scalar it becomes float64. `_segment_navigable` iterates `np.arange`, so its samples are float64, and the port matches that.
+
+`scripts/export_web_parity.py` records what the Python package does, and `node --test web/arcade/tests/*.test.js` checks the port against it:
+
+| Check | Coverage |
+|---|---|
+| RNG streams | SeedSequence states and mixed `integers`, `random`, `uniform` and `shuffle` streams, bit-identical |
+| `math.hypot` | 1,000 random pairs, bit-identical |
+| Generated levels | 720 levels (120 seeds at each level), identical canonical digests |
+| Policy episodes | 25 episodes, 6,256 decisions: identical observation bytes and simulation state after every decision |
+| Human-style episodes | 19 episodes, 103,946 ticks of held random inputs: identical state digests |
+| Policy forward pass | 6,256 of 6,256 actions equal to ONNX Runtime; largest logit difference 2.1e-5 |
+| Closed loop | the browser session loop, fed uneven frame times, reproduces every sector's recorded action sequence and duration |
+
+Canonical states record angles that pass through `sin`, `cos` or `atan2` at float32 precision. Neither the Windows C runtime nor V8's fdlibm port is correctly rounded for these functions, so they disagree in the last bit of a double for a few percent of inputs (the test prints the rate). CPython on another operating system or CPU shows the same kind of difference. The rules consume these values only through float32 casts and coarse thresholds, and the episode replays above show no divergence.
+
+### Inference in the page
+
+The build repacks the ONNX initializers into one little-endian float32 file (1,452,839 parameters, 5.8 MB) without changing any value, after checking that the model metadata carries the released environment fingerprint. The page fetches it after the first frame, at low priority, and shows download progress. A Web Worker runs the network, so rendering never waits on inference; the page falls back to in-page inference when a worker cannot start. At each decision boundary the simulation holds until the decision arrives, so frame timing cannot change what the agent does.
+
+The watch screen can show two views of the policy's own data. `AI VISION` draws the observation the network received: the 15x15 local grid (danger, terminals, extraction), the 24 sensor rays and the look-ahead waypoint. The neural panel shows the action distribution as a direction pad, the dash and pulse probabilities, the critic's value over time and the 384 GRU hidden units.
+
+### Rendering, sound and input
+
+- One world unit is one pixel and a tile is 32 px. The canvas has an integer number of device pixels per game pixel and is scaled with nearest-neighbour filtering, so pixel edges stay sharp on any screen. The logical resolution targets about 360 px on the short side: 640x360 on a 1080p laptop, 390 px wide on a portrait phone.
+- Each level is pre-rendered once: per-room floor materials, 3/4-view walls, props drawn procedurally inside their exact collision footprints, and sector decoration. Emissive pixels are blurred into a bloom texture, and lamps, screens and neon signs become baked light sources.
+- Every frame multiplies the scene by a light map (theme ambient, the runner's light, terminals, extraction, drones, and guard and camera vision cones ray-cast against walls), then adds bloom. Characters are procedural 8-direction sprites with walk cycles and outlines.
+- Sound effects and the adaptive score are synthesised with WebAudio at runtime; the site ships no audio files. The music intensifies with trace, chases and lockdown.
+- Keyboard: WASD or arrows, Shift to dash, Space to pulse, Esc to pause, R to restart, T to hand control to the agent or take it back, V for AI vision, F for fullscreen. Touch screens get a floating stick and dash and pulse buttons. The UI scales for portrait and landscape phones.
+- Settings (sound, volumes, CRT scanlines, screen shake, reduced motion) and personal best times stay in `localStorage`. The game works the same when storage is unavailable.
+
+### Links and embedding
+
+- `/?map=cryo&mode=watch` opens a sector directly; `mode=play` starts the player on it. Sector ids are `skyline`, `neon`, `greenhouse`, `cryo`, `foundry` and `core`.
+- `/?level=4&seed=123456&mode=play` opens any generated contract.
+- `/?autoplay=1` opens the level-6 sector in watch mode.
+- `/?embed=1` keeps the display-only portfolio message contract described in the classic section: one `ready` message, then one `run-complete` message per finished run, sent only to the resolved parent origin.
+
+### Build, test and deploy
+
+```powershell
+node web/arcade/build.mjs            # writes .web-build/arcade
+node web/arcade/build.mjs --serve    # builds and serves http://localhost:8080
+node --test web/arcade/tests/*.test.js
+.\.venv\Scripts\python.exe scripts\export_web_parity.py   # refresh the fixtures after a rules change
+```
+
+The build needs only Node. It writes content-hashed `app.*.js`, `worker.*.js` and `policy.*.bin` files, icons generated from source, the social preview image from `web/arcade/public/og.png`, and `build-report.json` with byte counts. `vercel.json` runs this build, serves hashed assets as immutable, revalidates the HTML, and sends a Content Security Policy that allows only same-origin scripts, workers and requests.
+
+`?debug=1` runs inference in the page and exposes `ghostline.debugStep(seconds)` for deterministic screenshots. The social preview comes from `ghostline.poster()`, which composes a real frame of the Ember Foundry run.
+
+## Classic Pygbag build
+
+The previous browser release runs the Python package itself through Pygbag. It is kept for local use and is no longer the Vercel target. The rest of this page describes it.
+
+### Architecture
 
 - `web/main.py` starts the same `GameApp` through its cooperative async loop.
 - `web/runtime.py` is the only Python adapter. It exposes level/seed launch, current-run agent takeover, exact portfolio-run replay, return-to-human control, touch-device detection, and player-equivalent observation serialization. It queues inference from the exact state at each 10 Hz boundary; if a browser result misses the next render frame, simulation time waits instead of advancing with a fabricated neutral action.
@@ -50,7 +133,7 @@ remain in a dismissible `RUN SETUP` drawer that behaves as a modal while open,
 makes the background inert, and restores focus to the initiating control or
 game canvas when it closes.
 
-### Cold-load cost
+#### Cold-load cost
 
 The human-only first run transfers 24.2 MB, and 21.1 MB of that is the Pygbag
 CPython runtime: a 13.4 MB WebAssembly interpreter and a 6.7 MB standard-library
@@ -74,7 +157,7 @@ Two consequences worth stating plainly rather than rediscovering:
 The ONNX Runtime and the 5.8 MB policy stay lazy: they load only when a visitor
 asks for agent takeover, so a human-play visit never pays for them.
 
-## Portfolio embed contract
+### Portfolio embed contract
 
 Use `?embed=1&autoplay=0` for the portfolio presentation. Embed mode removes only
 the redundant standalone brand header and legal footer; it retains the explicit
@@ -187,7 +270,7 @@ contract deliberately retains `tier` in command-line flags, saved progression,
 runtime selectors, and bridge payloads, so the clearer label does not invalidate
 existing URLs, recordings, integrations, or deterministic run identities.
 
-## Build commands
+### Build commands
 
 Install the browser build extra once:
 
@@ -268,7 +351,7 @@ the `Env.reset` seed contract and `Discrete`/`Box`/`Dict` space records used by
 Gymnasium package. This removes the failing import and keeps human startup free
 of an unnecessary wheel without changing observations or simulation behavior.
 
-## Chrome-only QA
+### Chrome-only QA
 
 Use Google Chrome for interactive release QA. Start the local build server in one terminal:
 
@@ -300,18 +383,9 @@ path, but all CPython bootstrap resources now come from Ghostline's own origin.
 The versioned `runtime/` tree receives immutable caching; HTML, the policy
 manifest, and the game archive continue to revalidate.
 
-## Vercel release
+### Deploying the classic build
 
-`vercel.json` installs the locked `[web]` build extra and invokes the strict
-model build. A deployment therefore fails closed when
-`models/ghostline-policy.onnx` is absent or incompatible; Vercel can never
-silently publish the diagnostic human-only bundle. The output includes the MIT
-license, publishes `.web-build/ghostline/build/web`, supplies COOP/COEP for
-threaded WASM, disables caching for the HTML/manifest, and applies immutable
-caching only to versioned runtime and content-addressed model assets. Run the
-release checks locally before deployment. A `--human-only` build is diagnostic;
-the release build requires the champion policy. GitHub Actions workflows are
-disabled and removed.
+The repository's `vercel.json` deploys the arcade. To deploy the classic build instead, a Vercel project installs the locked `[web]` extra and runs the strict model build, which fails closed when `models/ghostline-policy.onnx` is absent or incompatible, so the diagnostic human-only bundle is never published by accident. That project publishes `.web-build/ghostline/build/web`, supplies COOP/COEP for threaded WASM, disables caching for the HTML and manifest, and applies immutable caching only to versioned runtime and content-addressed model assets. A `--human-only` build is diagnostic; the release build requires the champion policy. GitHub Actions workflows are disabled and removed.
 
 ```powershell
 npx vercel link
