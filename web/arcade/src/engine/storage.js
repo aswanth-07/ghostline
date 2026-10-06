@@ -4,9 +4,10 @@
 const KEY = 'ghostline.arcade.v1';
 
 const DEFAULTS = {
-  settings: { sound: true, sfx: 0.8, music: 0.55, crt: false, shake: true, reducedMotion: false, vision: true, brain: true },
+  settings: { sound: true, sfx: 0.7, music: 0.3, crt: false, shake: true, reducedMotion: false, vision: false, brain: false },
   best: {},
   runs: 0,
+  guidanceSeen: false,
 };
 
 function read() {
@@ -18,6 +19,7 @@ function read() {
       settings: { ...DEFAULTS.settings, ...(parsed.settings || {}) },
       best: parsed.best && typeof parsed.best === 'object' ? parsed.best : {},
       runs: Number(parsed.runs) || 0,
+      guidanceSeen: parsed.guidanceSeen === true,
     };
   } catch (error) {
     return structuredClone(DEFAULTS);
@@ -33,6 +35,15 @@ export class Store {
 
   get settings() {
     return this.data.settings;
+  }
+
+  get guidanceSeen() {
+    return this.data.guidanceSeen;
+  }
+
+  rememberGuidance() {
+    this.data.guidanceSeen = true;
+    this.save();
   }
 
   set(key, value) {

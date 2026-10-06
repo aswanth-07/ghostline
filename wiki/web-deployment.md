@@ -1,12 +1,12 @@
 # Web and Vercel deployment
 
-Ghostline's deployed website is the browser arcade in `web/arcade`: a static, dependency-free JavaScript build that runs the released rules and the released policy entirely in the page. It replaces the earlier Pygbag build as the Vercel target because it starts playing after roughly 85 KB of gzip-compressed HTML and JavaScript instead of a 38 MB Python runtime. The Pygbag build is still in the repository and can be built locally; it is described at the end of this page.
+Ghostline's website target is the browser arcade in `web/arcade`: a static, dependency-free JavaScript build that runs the released rules and policy entirely in the page. Its initial interface is about 98 KiB, counting gzip-compressed HTML, JavaScript and CSS plus the self-hosted font. The build rejects an interface above 150 KiB. The earlier Pygbag build remains available locally and is described at the end of this page.
 
 ## Browser arcade
 
 ### What it is
 
-The arcade is a pixel-art presentation of the unchanged game. Visitors can watch the released policy play, take control mid-run, or play from the start with the keyboard or touch controls. Six sectors pair one fixed contract each with a visual theme:
+The arcade is a pixel-art presentation of the unchanged game. Watch the AI launches Ember Foundry directly. Play yourself starts the same mission without downloading the policy. Visitors can take control mid-run or start a complete human attempt from the results screen. Browse sectors presents all six facilities with separate Watch and Play actions. Six sectors pair one fixed contract each with a visual theme:
 
 | Sector | Theme | Level | Seed | Recorded agent run |
 |---|---|---:|---:|---|
@@ -17,7 +17,7 @@ The arcade is a pixel-art presentation of the unchanged game. Visitors can watch
 | 05 | Ember Foundry | 5 | 1,032,013 | success, 28.8 s |
 | 06 | Ghostline Core | 6 | 1,040,011 | success, 29.9 s |
 
-The contracts come from the validation seed namespace. `scripts/select_web_showcase.py` runs the ONNX policy over validation seeds for one level and prints each outcome; the sectors were chosen from those runs. A seventh entry generates a random facility at any level. The agent is not guaranteed to succeed there, and the page says so.
+The contracts come from the validation seed namespace. `scripts/select_web_showcase.py` runs the ONNX policy over validation seeds for one level and prints each outcome; the sectors were chosen from those runs. A separate Random facility section generates a facility at any level. The agent is not guaranteed to succeed there, and the page says so.
 
 Themes, lighting, sprites, particles and sound are presentation only. They never enter the simulation or the observation.
 
@@ -48,9 +48,13 @@ Canonical states record angles that pass through `sin`, `cos` or `atan2` at floa
 
 ### Inference in the page
 
-The build repacks the ONNX initializers into one little-endian float32 file (1,452,839 parameters, 5.8 MB) without changing any value, after checking that the model metadata carries the released environment fingerprint. The page fetches it after the first frame, at low priority, and shows download progress. A Web Worker runs the network, so rendering never waits on inference; the page falls back to in-page inference when a worker cannot start. At each decision boundary the simulation holds until the decision arrives, so frame timing cannot change what the agent does.
+The build repacks the ONNX initializers into one little-endian float32 file (1,452,839 parameters, 5.8 MB) without changing any value, after checking that the model metadata carries the released environment fingerprint. The page fetches it at low priority only when Watch, Let AI play, or a watch deep link requests inference. Human play and the title make no policy request. Download progress, retry, and a human-play fallback remain available while loading. A download with no progress for 30 seconds fails with recovery guidance.
 
-The watch screen can show two views of the policy's own data. `AI VISION` draws the observation the network received: the 15x15 local grid (danger, terminals, extraction), the 24 sensor rays and the look-ahead waypoint. The neural panel shows the action distribution as a direction pad, the dash and pulse probabilities, the critic's value over time and the 384 GRU hidden units.
+A Web Worker runs the network; the page falls back to in-page inference when a worker cannot start. At each decision boundary the simulation holds until the decision arrives, so frame timing cannot change what the policy does. A failed or unresponsive worker releases pending requests. Retrying after a worker fails during a run starts that AI mission again, preserving a fresh recurrent state. Switching scenes or controllers fences late replies from the retired session.
+
+Mission events and objectives appear by default. Inspect AI opens the policy's actual 15x15 local observation and current action, with inference latency. A disclosure shows direction probabilities, the critic's value estimate, and the 384 recurrent memory values. The optional world overlay adds the 24 sensor rays and look-ahead waypoint. These outputs are labeled as measurements, rather than explanations of the policy's reasoning. Inspection pauses the mission on phones and sits beside the live world on larger screens.
+
+How the AI works is addressable at `/#research`. It presents the held-out results, intervals, behavior-cloning and Dataset Aggregation training, the rejected reinforcement-learning pilot, and links to the evidence and known limits.
 
 ### Rendering, sound and input
 
@@ -58,14 +62,18 @@ The watch screen can show two views of the policy's own data. `AI VISION` draws 
 - Each level is pre-rendered once: per-room floor materials, 3/4-view walls, props drawn procedurally inside their exact collision footprints, and sector decoration. Emissive pixels are blurred into a bloom texture, and lamps, screens and neon signs become baked light sources.
 - Every frame multiplies the scene by a light map (theme ambient, the runner's light, terminals, extraction, drones, and guard and camera vision cones ray-cast against walls), then adds bloom. Characters are procedural 8-direction sprites with walk cycles and outlines.
 - Sound effects and the adaptive score are synthesised with WebAudio at runtime; the site ships no audio files. The music intensifies with trace, chases and lockdown.
-- Keyboard: WASD or arrows, Shift to dash, Space to pulse, Esc to pause, R to restart, T to hand control to the agent or take it back, V for AI vision, F for fullscreen. Touch screens get a floating stick and dash and pulse buttons. The UI scales for portrait and landscape phones.
-- Settings (sound, volumes, CRT scanlines, screen shake, reduced motion) and personal best times stay in `localStorage`. The game works the same when storage is unavailable.
+- Native HTML buttons, links, ranges and checkboxes keep the pixel appearance while supporting keyboard focus. Blocking menus make the mission inert and stop simulation time; Tab stays inside the dialog, Escape closes it, and focus returns to the initiating control or canvas.
+- Keyboard while the canvas has focus: WASD or arrows, Shift to dash, Space to pulse, Esc to pause, R to restart, T to switch control, V or B to open inspection, M to mute, and F for fullscreen. Tab moves from the canvas into the interface. Touch screens get a fixed visible stick and labeled Dash and Pulse buttons in portrait and landscape. Held pointers clear on pause, cancellation, resize and focus loss.
+- First human play offers a skippable briefing. Context hints explain terminal linking, damage, trace and extraction. The runner has a cyan silhouette; terminal rings remain amber and extraction green. The camera reserves space for controls, and the facility overview shows the runner and static objectives.
+- Sound begins after a deliberate start gesture. Sound, volumes, CRT scanlines, screen shake, reduced motion, briefing completion and personal bests stay in `localStorage`. The game works with in-memory defaults when storage is unavailable.
+- Results show duration, quota, detections, damage and the route. Complete successful human runs receive a comparison only when their level and seed match a recorded AI reference. Mixed human/AI runs are excluded from comparisons and personal bests. Random facilities without a reference say so.
 
 ### Links and embedding
 
 - `/?map=cryo&mode=watch` opens a sector directly; `mode=play` starts the player on it. Sector ids are `skyline`, `neon`, `greenhouse`, `cryo`, `foundry` and `core`.
 - `/?level=4&seed=123456&mode=play` opens any generated contract.
 - `/?autoplay=1` opens the level-6 sector in watch mode.
+- Share mission uses the browser share sheet or clipboard, with a visible link fallback. It encodes the selected sector or exact generated level and seed with `mode=play`.
 - `/?embed=1` keeps the display-only portfolio message contract described in the classic section: one `ready` message, then one `run-complete` message per finished run, sent only to the resolved parent origin.
 
 ### Build, test and deploy
@@ -77,7 +85,7 @@ node --test web/arcade/tests/*.test.js
 .\.venv\Scripts\python.exe scripts\export_web_parity.py   # refresh the fixtures after a rules change
 ```
 
-The build needs only Node. It writes content-hashed `app.*.js`, `worker.*.js` and `policy.*.bin` files, icons generated from source, the social preview image from `web/arcade/public/og.png`, and `build-report.json` with byte counts. `vercel.json` runs this build, serves hashed assets as immutable, revalidates the HTML, and sends a Content Security Policy that allows only same-origin scripts, workers and requests.
+The build needs only Node. It writes content-hashed `app.*.js`, `style.*.css`, `worker.*.js` and `policy.*.bin` files, the Pixelify Sans font and its license, project notices, icons generated from source, the social preview image from `web/arcade/public/og.png`, and `build-report.json` with byte counts. `vercel.json` runs this build, serves hashed assets as immutable, revalidates the HTML, and sends a Content Security Policy that allows only same-origin scripts, workers and requests.
 
 `?debug=1` runs inference in the page and exposes `ghostline.debugStep(seconds)` for deterministic screenshots. The social preview comes from `ghostline.poster()`, which composes a real frame of the Ember Foundry run.
 

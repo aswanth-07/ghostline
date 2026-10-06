@@ -16,7 +16,7 @@ The exact dependency versions used for reproducible builds are locked in
 `requirements.lock`. Upstream components remain the property of their
 respective copyright holders and are distributed under their own terms.
 
-The static web release additionally self-hosts the checksum-locked Pygbag 0.9.3
+The classic Pygbag build additionally self-hosts the checksum-locked Pygbag 0.9.3
 browser bootstrap and CPython 3.12 WebAssembly runtime, plus BrowserFS 1.4.3 and
 ONNX Runtime Web 1.27.0. Its root `THIRD_PARTY_NOTICES.md` is accompanied by:
 
@@ -26,7 +26,13 @@ ONNX Runtime Web 1.27.0. Its root `THIRD_PARTY_NOTICES.md` is accompanied by:
 - for agent builds, ONNX Runtime's MIT text and upstream notices under
   `licenses/onnxruntime-web-1.27.0/`.
 
-The standalone launcher self-hosts the Manrope and JetBrains Mono Latin
+The browser arcade self-hosts the Latin variable subset of Pixelify Sans by
+Stefano Giliberti, distributed under the SIL Open Font License 1.1. The font
+and complete license ship under `fonts/`; the source copy and license are in
+`web/arcade/public/fonts/`. The font is obtained from Google Fonts and makes
+no runtime request to a font service.
+
+The classic standalone launcher self-hosts the Manrope and JetBrains Mono Latin
 variable webfonts used by the portfolio design system. Both are distributed
 under the SIL Open Font License 1.1; their complete texts ship beside
 `ghostline.css` as `manrope-OFL-1.1.txt` and

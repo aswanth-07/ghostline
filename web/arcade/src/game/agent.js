@@ -6,8 +6,10 @@ import { PolicyNetwork } from '../core/policy.js';
 const release = () => globalThis.GHOSTLINE_RELEASE || null;
 
 export class AgentClient {
-  constructor({ inPage = false } = {}) {
+  constructor({ inPage = false, downloadTimeoutMs = 30000, decisionTimeoutMs = 15000 } = {}) {
     this.inPage = inPage;
+    this.downloadTimeoutMs = downloadTimeoutMs;
+    this.decisionTimeoutMs = decisionTimeoutMs;
     this.state = 'idle'; // idle | loading | ready | failed
     this.progress = 0;
     this.error = '';
@@ -36,6 +38,7 @@ export class AgentClient {
   load() {
     if (this.readyPromise) return this.readyPromise;
     this.readyPromise = this.fetchAndStart().catch((error) => {
+      this.readyPromise = null;
       this.state = 'failed';
       this.error = String(error && error.message ? error.message : error);
       this.emit();
@@ -48,39 +51,61 @@ export class AgentClient {
     const info = release();
     if (!info) throw new Error('no policy in this build');
     this.state = 'loading';
+    this.progress = 0;
+    this.error = '';
     this.emit();
-    const response = await fetch(info.weights, { priority: 'low' });
-    if (!response.ok) throw new Error(`policy download failed (${response.status})`);
-    const total = info.weightsBytes;
-    let buffer;
-    if (response.body && response.body.getReader) {
-      const reader = response.body.getReader();
-      const bytes = new Uint8Array(total);
-      let received = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (received + value.length > total) throw new Error('policy is larger than the release manifest');
-        bytes.set(value, received);
-        received += value.length;
-        this.progress = received / total;
-        this.emit();
-      }
-      if (received !== total) throw new Error('policy download was truncated');
-      buffer = bytes.buffer;
-    } else {
-      buffer = await response.arrayBuffer();
-    }
+    const buffer = await this.download(info);
     this.progress = 1;
     await this.start(buffer, info.manifest, info.worker);
     this.state = 'ready';
     this.emit();
   }
 
+  async download(info) {
+    const controller = new AbortController();
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), this.downloadTimeoutMs);
+    };
+    arm();
+    try {
+      const response = await fetch(info.weights, { priority: 'low', signal: controller.signal });
+      if (!response.ok) throw new Error(`policy download failed (${response.status})`);
+      const total = info.weightsBytes;
+      let buffer;
+      if (response.body && response.body.getReader) {
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(total);
+        let received = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (received + value.length > total) throw new Error('policy is larger than the release manifest');
+          bytes.set(value, received);
+          received += value.length;
+          arm();
+          this.progress = received / total;
+          this.emit();
+        }
+        if (received !== total) throw new Error('policy download was truncated');
+        buffer = bytes.buffer;
+      } else {
+        buffer = await response.arrayBuffer();
+        if (buffer.byteLength !== total) throw new Error('policy download was truncated');
+      }
+      return buffer;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('The download stopped responding. Check your connection and retry.');
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
+
   async start(buffer, manifest, workerUrl) {
     if (!this.inPage && typeof Worker !== 'undefined' && workerUrl) {
+      let worker;
       try {
-        const worker = new Worker(workerUrl);
+        worker = new Worker(workerUrl);
         await new Promise((resolve, reject) => {
           const timer = setTimeout(() => reject(new Error('policy worker timed out')), 15000);
           worker.onmessage = (event) => {
@@ -100,10 +125,10 @@ export class AgentClient {
         this.worker = worker;
         return;
       } catch (error) {
+        if (worker) worker.terminate();
         // Fall back to in-page inference below. The buffer may have been
         // transferred, so fetch it again from cache.
-        const refreshed = await fetch(release().weights).then((r) => r.arrayBuffer());
-        buffer = refreshed;
+        buffer = await this.download(release());
       }
     }
     this.network = new PolicyNetwork(buffer, manifest);
@@ -112,7 +137,11 @@ export class AgentClient {
   fail(message) {
     this.state = 'failed';
     this.error = message;
-    for (const { reject } of this.pending.values()) reject(new Error(message));
+    this.readyPromise = null;
+    if (this.worker) this.worker.terminate();
+    this.worker = null;
+    this.network = null;
+    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error(message)); }
     this.pending.clear();
     this.emit();
   }
@@ -122,6 +151,7 @@ export class AgentClient {
     const entry = this.pending.get(message.id);
     if (!entry) return;
     this.pending.delete(message.id);
+    clearTimeout(entry.timer);
     this.lastLatency = message.ms;
     entry.resolve(message);
   }
@@ -129,7 +159,7 @@ export class AgentClient {
   reset() {
     if (this.worker) this.worker.postMessage({ type: 'reset' });
     if (this.network) this.network.reset();
-    for (const { reject } of this.pending.values()) reject(new Error('reset'));
+    for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error('reset')); }
     this.pending.clear();
   }
 
@@ -154,7 +184,8 @@ export class AgentClient {
       const obs = {};
       for (const [key, value] of Object.entries(observation)) obs[key] = value.slice();
       return new Promise((resolve, reject) => {
-        this.pending.set(id, { resolve, reject });
+        const timer = setTimeout(() => this.fail('The AI stopped responding. Restart its run or continue yourself.'), this.decisionTimeoutMs);
+        this.pending.set(id, { resolve, reject, timer });
         this.worker.postMessage({ type: 'step', id, obs });
       });
     }

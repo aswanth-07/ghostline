@@ -1,7 +1,7 @@
 // Keyboard and pointer input in game-pixel coordinates.
 
 const GAME_KEYS = new Set([
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Enter', 'Escape', 'Backspace',
 ]);
 
@@ -15,15 +15,20 @@ export class Input {
     this.lastPointer = null;
     this.touchMode = matchMedia('(pointer: coarse)').matches;
     this.hover = null;
+    this.isActive = () => true;
     const canvas = screen.canvas;
     window.addEventListener('keydown', (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!this.isActive()) return;
       if (GAME_KEYS.has(event.code)) event.preventDefault();
       if (!event.repeat) this.pressed.push(event.code);
       this.held.add(event.code);
       this.touchMode = false;
     });
     window.addEventListener('keyup', (event) => this.held.delete(event.code));
+    document.addEventListener('focusin', (event) => {
+      if (event.target !== canvas) this.clear();
+    });
     window.addEventListener('blur', () => {
       this.held.clear();
       this.pointers.clear();
@@ -68,6 +73,13 @@ export class Input {
 
   isHeld(...codes) {
     return codes.some((code) => this.held.has(code));
+  }
+
+  clear() {
+    this.held.clear();
+    this.pressed.length = 0;
+    this.pointers.clear();
+    this.clicks.length = 0;
   }
 
   wasPressed(...codes) {

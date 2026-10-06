@@ -25,9 +25,11 @@ Ghostline is a single-player pixel-art stealth game set in procedurally generate
 | `Space` | Use the disruption pulse, available from Level 2 |
 | `Esc` | Pause |
 
-Touch controls include an on-screen stick plus dash, pulse, and pause buttons. The local game also supports remappable controls, contrast options, reduced motion, sound captions, and an optional timer assist.
+The browser supports portrait and landscape play with a fixed on-screen stick and labeled Dash and Pulse buttons. A skippable briefing explains automatic terminal downloads and extraction. The local game also supports remappable controls, contrast options, reduced motion, sound captions, and an optional timer assist.
 
-In the browser, choose Watch the AI to see the trained runner play one of six themed sectors, or open Agent Lab locally. The policy follows the same rules and receives only player-visible information. Press Take control (or T) at any time to finish the run yourself, or hand a run of yours to the agent.
+In the browser, Watch the AI opens Ember Foundry, a selected level-5 mission that the policy completes in about 29 seconds. Browse sectors to choose among six facilities or generate a random one. The 5.8 MB policy downloads only when you request AI play; human play starts without it. Inspect AI opens the policy's observations and network outputs, and How the AI works explains the training, measured results, and limits. Agent Lab provides the local inspection view.
+
+Press Take control (or T while the game has keyboard focus) to finish an AI run yourself, or hand your mission to the policy. These mixed runs are labeled Human + AI and excluded from personal bests and human/AI comparisons. Try this mission starts the same level and seed from the beginning. Only a complete, successful human run can be compared with a matching recorded AI reference. Share mission copies or shares a link to that exact facility.
 
 ## Six security levels
 

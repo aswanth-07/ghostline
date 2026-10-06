@@ -41,6 +41,8 @@ export class Session {
     this.traceCurve = [0];
     this.markers = [];
     this.startedAt = performance.now();
+    this.generation = 0;
+    this.disposed = false;
     if (controller === 'agent') this.agent.reset();
   }
 
@@ -57,8 +59,12 @@ export class Session {
   }
 
   setController(controller) {
-    if (controller === this.controller || this.done) return;
+    if (controller === this.controller || this.done || this.disposed) return;
+    this.generation += 1;
+    this.requesting = false;
+    this.decided = false;
     if (this.sim.elapsedTicks > 0) this.runMode = 'hybrid';
+    else this.runMode = controller;
     this.controller = controller;
     if (controller === 'agent') {
       this.encoder = new ObservationEncoder(this.sim);
@@ -69,15 +75,22 @@ export class Session {
     }
   }
 
+  dispose() {
+    this.disposed = true;
+    this.paused = true;
+    this.generation += 1;
+    this.listeners.length = 0;
+  }
+
   update(frameSeconds, humanAction) {
     this.humanAction = humanAction || IDLE;
-    if (this.paused || this.done) return;
+    if (this.paused || this.done || this.disposed) return;
     this.accumulator = Math.min(this.accumulator + Math.min(frameSeconds, 0.1) * this.speed, 0.2 * this.speed + DT);
     this.pump();
   }
 
   pump() {
-    while (this.accumulator >= DT && !this.done && !this.paused) {
+    while (this.accumulator >= DT && !this.done && !this.paused && !this.disposed) {
       let action;
       if (this.controller === 'agent') {
         if (this.agent.state !== 'ready') return;
@@ -113,12 +126,13 @@ export class Session {
       return;
     }
     const tickAtRequest = this.sim.elapsedTicks;
+    const generation = this.generation;
     this.agent.decide(observation).then((result) => {
-      if (this.controller !== 'agent' || this.sim.elapsedTicks !== tickAtRequest) return;
+      if (this.disposed || generation !== this.generation || this.controller !== 'agent' || this.sim.elapsedTicks !== tickAtRequest) return;
       this.accept(result);
       this.pump();
     }).catch(() => {
-      this.requesting = false;
+      if (generation === this.generation && !this.disposed) this.requesting = false;
     });
   }
 

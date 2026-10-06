@@ -898,7 +898,7 @@ def test_vercel_deploys_the_static_arcade_with_immutable_hashed_assets() -> None
         for entry in headers
         if any(header.get("value", "").endswith("immutable") for header in entry["headers"])
     }
-    assert {"/app.(.*)", "/worker.(.*)", "/policy.(.*)"} <= immutable_sources
+    assert {"/app.(.*)", "/style.(.*)", "/worker.(.*)", "/policy.(.*)"} <= immutable_sources
     revalidated = {
         entry["source"]
         for entry in headers

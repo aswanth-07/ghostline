@@ -77,7 +77,7 @@ function serve(root, port) {
   const types = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
     '.png': 'image/png', '.bin': 'application/octet-stream', '.webmanifest': 'application/manifest+json',
-    '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml',
+    '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2',
   };
   createServer((request, response) => {
     let path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -136,6 +136,12 @@ function build() {
   const appName = `app.${hash(appCode).slice(0, 12)}.js`;
   writeFileSync(join(OUT, appName), appCode);
 
+  const css = readFileSync(join(HERE, 'style.css'));
+  const cssName = `style.${hash(css).slice(0, 12)}.css`;
+  writeFileSync(join(OUT, cssName), css);
+  mkdirSync(join(OUT, 'fonts'), { recursive: true });
+  for (const fontFile of ['pixelify-sans.woff2', 'OFL.txt']) copyFileSync(join(HERE, 'public', 'fonts', fontFile), join(OUT, 'fonts', fontFile));
+
   for (const size of [32, 180, 192, 512]) {
     writeFileSync(join(OUT, size === 32 ? 'favicon.png' : `icon-${size}.png`), encodePng(renderIcon(size)));
   }
@@ -144,6 +150,7 @@ function build() {
     if (existsSync(source)) copyFileSync(source, join(OUT, asset));
   }
   copyFileSync(join(REPO, 'LICENSE'), join(OUT, 'LICENSE.txt'));
+  copyFileSync(join(REPO, 'THIRD_PARTY_NOTICES.md'), join(OUT, 'THIRD_PARTY_NOTICES.txt'));
   writeFileSync(join(OUT, 'manifest.webmanifest'), JSON.stringify({
     name: 'Ghostline',
     short_name: 'Ghostline',
@@ -161,6 +168,7 @@ function build() {
 
   const html = readFileSync(join(HERE, 'index.html'), 'utf8')
     .replaceAll('{{APP}}', appName)
+    .replaceAll('{{CSS}}', cssName)
     .replaceAll('{{WEIGHTS}}', weightsName);
   writeFileSync(join(OUT, 'index.html'), html);
 
@@ -169,10 +177,13 @@ function build() {
     worker: { file: workerName, bytes: workerCode.length, gzip: gzipSync(workerCode).length },
     html: { bytes: html.length, gzip: gzipSync(html).length },
     weights: { file: weightsName, bytes: weights.length, parameters: manifest.parameters },
+    css: { file: cssName, bytes: css.length, gzip: gzipSync(css).length },
+    font: { bytes: statSync(join(OUT, 'fonts', 'pixelify-sans.woff2')).size },
     onnxSha256: onnxDigest,
     fingerprint: manifest.fingerprint,
   };
-  report.firstLoadGzip = report.app.gzip + report.html.gzip;
+  report.firstLoadGzip = report.app.gzip + report.html.gzip + report.css.gzip + report.font.bytes;
+  if (report.firstLoadGzip > 150 * 1024) throw new Error('initial interface exceeds 150 KiB');
   writeFileSync(join(OUT, 'build-report.json'), JSON.stringify(report, null, 2));
   console.log(`arcade built in ${relative(REPO, OUT)}`);
   console.log(`  html ${report.html.bytes} B, app ${report.app.bytes} B (${report.app.gzip} B gzip), worker ${report.worker.gzip} B gzip`);

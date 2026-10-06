@@ -67,6 +67,7 @@ export class WorldRenderer {
     this.sim = null;
     this.theme = null;
     this.camera = { x: 0, y: 0, shake: 0 };
+    this.viewInsets = { left: 0, right: 0, top: 0, bottom: 0 };
     this.time = 0;
     this.particles = [];
     this.texts = [];
@@ -205,12 +206,15 @@ export class WorldRenderer {
     this.time += dt;
     const px = sim.player[0];
     const py = sim.player[1];
-    const targetX = px + sim.velocity[0] * 0.35 - viewW / 2;
-    const targetY = py + sim.velocity[1] * 0.35 - viewH / 2 - 10;
+    const inset = this.viewInsets;
+    const centerX = (inset.left + viewW - inset.right) / 2;
+    const centerY = (inset.top + viewH - inset.bottom) / 2;
+    const targetX = px + sim.velocity[0] * 0.35 - centerX;
+    const targetY = py + sim.velocity[1] * 0.35 - centerY - 10;
     const levelW = this.layer.width;
     const levelH = this.layer.height;
-    const clampX = (value) => (levelW <= viewW ? (levelW - viewW) / 2 : Math.max(-16, Math.min(levelW - viewW + 16, value)));
-    const clampY = (value) => (levelH <= viewH ? (levelH - viewH) / 2 : Math.max(-24, Math.min(levelH - viewH + 16, value)));
+    const clampX = (value) => (levelW <= viewW - inset.left - inset.right ? levelW / 2 - centerX : Math.max(-inset.left - 16, Math.min(levelW - viewW + inset.right + 16, value)));
+    const clampY = (value) => (levelH <= viewH - inset.top - inset.bottom ? levelH / 2 - centerY : Math.max(-inset.top - 24, Math.min(levelH - viewH + inset.bottom + 16, value)));
     if (this.snapCamera) {
       this.camera.x = clampX(targetX);
       this.camera.y = clampY(targetY);
@@ -637,7 +641,7 @@ export class WorldRenderer {
   // Additive highlights: holograms, visors, beams, glowing particles.
   drawEmissive(ctx) {
     const sim = this.sim;
-    const t = this.time;
+    const t = this.reducedMotion ? 0 : this.time;
     for (const terminal of sim.level.terminals) {
       const x = terminal.position[0];
       const y = terminal.position[1];
@@ -646,7 +650,7 @@ export class WorldRenderer {
         drawGlow(ctx, UI.green, x, y + 6, 14, 0.4);
         continue;
       }
-      const bob = Math.sin(t * 2.5 + terminal.terminalId) * 2;
+      const bob = this.reducedMotion ? 0 : Math.sin(t * 2.5 + terminal.terminalId) * 2;
       const hacking = sim.activeHack === terminal.terminalId;
       drawGlow(ctx, UI.amber, x, y - 16 + bob, hacking ? 34 : 24, hacking ? 0.9 : 0.6);
       this.drawHoloCube(ctx, x, y - 17 + bob, 6 + terminal.value, t * (hacking ? 3 : 1.2) + terminal.terminalId, hacking ? '#fff4b0' : UI.amber);
@@ -794,8 +798,8 @@ export class WorldRenderer {
     this.drawShadow(ctx, x, y, 16);
     if (!sim.terminated && !sim.truncated) {
       // Rotating ground marker so the runner is always findable.
-      ctx.fillStyle = rgba(this.theme.runnerLight, 0.7);
-      const spin = this.time * 3;
+      ctx.fillStyle = '#6fe5ff';
+      const spin = this.reducedMotion ? 0 : this.time * 3;
       for (let i = 0; i < 3; i++) {
         const a = spin + (i * TAU) / 3;
         for (let k = 0; k < 5; k++) {
@@ -810,7 +814,11 @@ export class WorldRenderer {
     if (!(sim.damageCooldown > 0 && Math.floor(this.time * 18) % 2 === 0)) {
       const moving = Math.hypot(sim.velocity[0], sim.velocity[1]) > 10;
       const sprite = moving ? frames.walk[facing][Math.floor((this.runnerAnim.phase * 8) / TAU) % 8] : frames.idle[facing][0];
-      const breathe = moving ? 0 : Math.round(Math.sin(this.time * 2.5) * 0.6);
+      const breathe = moving || this.reducedMotion ? 0 : Math.round(Math.sin(this.time * 2.5) * 0.6);
+      const outline = tintedSilhouette(sprite, '#6fe5ff');
+      ctx.globalAlpha = 0.75;
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) ctx.drawImage(outline, x - SPRITE_ANCHOR.x + dx, y - SPRITE_ANCHOR.y + breathe + dy);
+      ctx.globalAlpha = 1;
       ctx.drawImage(sprite, x - SPRITE_ANCHOR.x, y - SPRITE_ANCHOR.y + breathe);
     }
     if (behind) this.drawScarf(ctx, false);
@@ -889,7 +897,7 @@ export class WorldRenderer {
       if (!this.inView(x, y)) return;
       const anim = this.guardAnim[index];
       const pop = 1 + anim.alertPop * 0.8;
-      const bob = Math.round(Math.sin(this.time * 6) * 1);
+      const bob = this.reducedMotion ? 0 : Math.round(Math.sin(this.time * 6) * 1);
       if (guard.mode === CHASE) {
         font.draw(ctx, '!', x, y - 54 + bob, UI.red, { align: 'center', outline: UI.shadow, scale: pop > 1.4 ? 3 : 2 });
       } else if (guard.mode === SUSPICIOUS || guard.mode === INVESTIGATE || guard.mode === SEARCH) {
@@ -911,7 +919,7 @@ export class WorldRenderer {
     const target = objective ? objective.position : (sim.quotaMet ? sim.level.extraction : null);
     if (target && !sim.terminated && !sim.truncated) {
       const x = target[0];
-      const y = target[1] - 40 + Math.sin(this.time * 4) * 3;
+      const y = target[1] - 40 + (this.reducedMotion ? 0 : Math.sin(this.time * 4) * 3);
       if (this.inView(x, y, -10)) {
         ctx.fillStyle = sim.quotaMet ? UI.green : UI.amber;
         fillPolygon(ctx, [[x - 5, y - 6], [x + 5, y - 6], [x, y]]);
