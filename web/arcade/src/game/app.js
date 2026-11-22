@@ -1,14 +1,16 @@
+// Top-level Ghostline Studio application coordinator.
+
 import { AudioEngine } from '../engine/audio.js';
 import { Store } from '../engine/storage.js';
-import { THEMES } from '../engine/palette.js';
 import { EmbedBridge } from './embed.js';
 import { MAPS, mapById, randomMap } from './maps.js';
 import { SHOWCASE_ID } from './experience.js';
 import { WorldRenderer } from './world.js';
+import { NeuralInspector } from './inspector.js';
 import { TitleScene } from './scene-title.js';
 import { GameScene } from './scene-game.js';
 import { ArcadeShell } from './shell.js';
-import { renderPoster } from './poster.js';
+import { sprites } from './sprites.js';
 
 export class App {
   constructor({ screen, input, agent }) {
@@ -16,6 +18,7 @@ export class App {
     this.audio = new AudioEngine();
     this.store = new Store();
     this.world = new WorldRenderer();
+    this.inspector = new NeuralInspector();
     this.embed = new EmbedBridge();
     this.query = new URLSearchParams(location.search);
     this.debug = this.query.get('debug') === '1';
@@ -40,20 +43,27 @@ export class App {
   }
 
   start() {
-    this.input.isActive = () => this.sceneName === 'game' && !this.shell.blocking && !this.scene.paused && !this.scene.debrief && document.activeElement === this.screen.canvas;
+    sprites.load();
+    // Zero focus trap: keyboard controls stay active whenever playing and not blocked by a modal.
+    this.input.isActive = () => this.sceneName === 'game' && !this.shell.blocking && !this.scene.paused && !this.scene.debrief;
+
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.sceneName === 'game') this.scene.onHidden();
     });
     window.addEventListener('blur', () => {
-      if (this.sceneName === 'game' && !this.scene.session.done) this.scene.pause();
+      if (this.sceneName === 'game' && !this.scene.session.done && this.scene.session.controller === 'human') {
+        this.scene.pause();
+      }
     });
     window.addEventListener('hashchange', () => this.shell.route());
     window.addEventListener('popstate', () => this.shell.route());
     this.agent.onChange(() => this.shell.refreshAgent());
+
     const map = mapById(this.query.get('map'));
     const mode = this.query.get('mode');
     this.go('title');
     this.embed.markReady(Boolean(globalThis.GHOSTLINE_RELEASE?.manifest?.parameters));
+
     if (map && (mode === 'play' || mode === 'watch')) this.launch(map, mode, false);
     else if (this.query.get('autoplay') === '1') this.launch(MAPS[5], 'watch', false);
     else if (this.query.has('level') && this.query.has('seed')) {
@@ -74,16 +84,18 @@ export class App {
     this.scene.enter(params);
     this.shell.panel = null;
     this.shell.returnPanel = null;
-    this.shell.inspection = false;
+    // Open the smooth Neural Policy Inspector automatically on desktop when watching the AI.
+    this.shell.inspection = name === 'game' && params.mode === 'watch' && window.innerWidth >= 1180;
     this.shell.render();
   }
 
-  launch(map = mapById(SHOWCASE_ID), mode = 'watch', gesture = true) {
+  launch(map = mapById(SHOWCASE_ID), mode = 'watch', gesture = true, options = {}) {
     if (gesture) this.audio.unlock();
     this.shell.clearRoute();
-    this.go('game', { map, mode });
+    const tactical = options.tactical !== undefined ? Boolean(options.tactical) : true;
+    this.go('game', { map, mode, tactical });
     if (mode === 'watch') this.loadPolicy();
-    else this.shell.offerBriefing();
+    else this.shell.focusGame();
   }
 
   loadPolicy(takeover = false) {
@@ -133,10 +145,6 @@ export class App {
     this.scene.draw(this.screen.ctx);
     this.shell.update(dt);
     this.input.endFrame();
-  }
-
-  poster(options) {
-    return renderPoster(this.agent, options);
   }
 
   debugStep(seconds) {

@@ -26,17 +26,12 @@ ONNX Runtime Web 1.27.0. Its root `THIRD_PARTY_NOTICES.md` is accompanied by:
 - for agent builds, ONNX Runtime's MIT text and upstream notices under
   `licenses/onnxruntime-web-1.27.0/`.
 
-The browser arcade self-hosts the Latin variable subset of Pixelify Sans by
-Stefano Giliberti, distributed under the SIL Open Font License 1.1. The font
-and complete license ship under `fonts/`; the source copy and license are in
-`web/arcade/public/fonts/`. The font is obtained from Google Fonts and makes
-no runtime request to a font service.
-
-The classic standalone launcher self-hosts the Manrope and JetBrains Mono Latin
-variable webfonts used by the portfolio design system. Both are distributed
-under the SIL Open Font License 1.1; their complete texts ship beside
-`ghostline.css` as `manrope-OFL-1.1.txt` and
-`jetbrains-mono-OFL-1.1.txt`.
+Both the browser studio (`web/arcade`) and the classic standalone launcher
+self-host the Manrope and JetBrains Mono Latin variable webfonts. Both are
+distributed under the SIL Open Font License 1.1; their complete texts ship as
+`manrope-OFL-1.1.txt` and `jetbrains-mono-OFL-1.1.txt` under `fonts/` in the
+static studio build and beside `ghostline.css` in the classic build. Neither
+build makes runtime requests to external font services.
 
 The web builder validates each self-hosted runtime file and license before it
 can enter the release bundle. Ghostline applies one documented source-level

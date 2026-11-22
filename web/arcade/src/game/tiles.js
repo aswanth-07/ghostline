@@ -1,553 +1,355 @@
-// Pre-renders a generated facility at one pixel per world unit (32 px tiles):
-// a base colour layer, an emissive layer that becomes blurred bloom, and
-// baked light sources (lamps, windows, screens) for the dynamic light map.
+// High-resolution (2x = 64 px/tile) richly detailed Architectural Noir facility
+// pre-renderer: distinct room-role floor materials (carpet inlays, lab tiles,
+// server raised grating & fiber conduits, bolted vault plates, security caution
+// strips, corridor runner plates & floor grates), multi-layer 3/4 walls with
+// corner pillars, wall sconces casting light pools, floor cables, and cleaned
+// environment-atlas props inside exact collision footprints.
 
-import { ROOM_HEIGHT_TILES, ROOM_WIDTH_TILES, TILE_DOOR, TILE_WALL } from '../core/config.js';
+import { TILE_DOOR, TILE_SIZE, TILE_WALL } from '../core/config.js';
 import { hash2, makeCanvas } from '../engine/draw.js';
-import { drawProp } from './props.js';
+import { sprites } from './sprites.js';
 
-export const TILE_PX = 32;
+export const TILE_PX = TILE_SIZE;
+export const BAKE_SCALE = 2;
 
-export class Painter {
-  constructor(width, height) {
-    [this.canvas, this.ctx] = makeCanvas(width, height);
-    [this.emitCanvas, this.emit] = makeCanvas(width, height);
-    this.lights = [];
-    this.twinkles = [];
-  }
-
-  R(color, x, y, w, h) {
-    if (w <= 0 || h <= 0) return;
-    this.ctx.fillStyle = color;
-    this.ctx.fillRect(x, y, w, h);
-  }
-
-  // Emissive: painted on the base and into the bloom source.
-  G(color, x, y, w, h) {
-    if (w <= 0 || h <= 0) return;
-    this.ctx.fillStyle = color;
-    this.ctx.fillRect(x, y, w, h);
-    this.emit.fillStyle = color;
-    this.emit.fillRect(x, y, w, h);
-  }
-
-  light(x, y, radius, color, strength = 1) {
-    this.lights.push({ x, y, radius, color, strength });
-  }
-
-  twinkle(entry) {
-    this.twinkles.push(entry);
-  }
+function isWall(level, tx, ty) {
+  if (tx < 0 || ty < 0 || tx >= level.grid.width || ty >= level.grid.height) return true;
+  return level.grid.cells[ty * level.grid.width + tx] === TILE_WALL;
 }
 
-// ------------------------------------------------------------ materials
-function rng(tx, ty, salt) {
-  return hash2(tx * 7 + salt * 13, ty * 11 - salt * 5, salt * 31 + 7);
+function isDoor(level, tx, ty) {
+  if (tx < 0 || ty < 0 || tx >= level.grid.width || ty >= level.grid.height) return false;
+  return level.grid.cells[ty * level.grid.width + tx] === TILE_DOOR;
 }
 
-const FLOORS = {
-  office(p, x, y, tx, ty) {
-    const tones = ['#6d4628', '#7a5130', '#86593a', '#63401f', '#734a2a'];
-    for (let row = 0; row < 4; row++) {
-      const py = y + row * 8;
-      const offset = (ty * 4 + row) % 2 ? 16 : 0;
-      for (let local = -offset; local < 32; local += 32) {
-        const start = Math.max(0, local);
-        const end = Math.min(32, local + 32);
-        const plank = Math.floor((tx * 32 + local) / 32);
-        p.R(tones[Math.floor(hash2(plank, ty * 4 + row, 3) * tones.length)], x + start, py, end - start, 8);
-        if (local >= 0) p.R('#3e2614', x + local, py, 1, 8);
-      }
-      p.R('#9a6c46', x, py, 32, 1);
-      p.R('#4a2e18', x, py + 7, 32, 1);
-      for (let i = 0; i < 3; i++) p.R('#5a381e', x + Math.floor(rng(tx, ty * 4 + row, i) * 30), py + 3 + (i % 2), 3, 1);
-    }
-  },
-  lounge(p, x, y, tx, ty) {
-    p.R('#561a2c', x, y, 32, 32);
-    for (let i = 0; i < 32; i++) {
-      const a = (i + tx * 32 + ty * 32) % 16;
-      p.R('#6c2238', x + i, y + a, 1, 1);
-      p.R('#6c2238', x + i, y + 15 - a, 1, 1);
-      p.R('#6c2238', x + i, y + 16 + a, 1, 1);
-      p.R('#6c2238', x + i, y + 31 - a, 1, 1);
-    }
-    for (const [dx, dy] of [[8, 8], [24, 24], [8, 24], [24, 8]]) p.R('#c39a3c', x + dx, y + dy, 1, 1);
-    for (let i = 0; i < 5; i++) p.R('#4a1424', x + Math.floor(rng(tx, ty, i) * 31), y + Math.floor(rng(ty, tx, i) * 31), 1, 1);
-  },
-  lab(p, x, y, tx, ty) {
-    for (let sy = 0; sy < 2; sy++) {
-      for (let sx = 0; sx < 2; sx++) {
-        const px = x + sx * 16;
-        const py = y + sy * 16;
-        const tint = rng(tx * 2 + sx, ty * 2 + sy, 1) > 0.85 ? '#9ab6c4' : '#a8c2ce';
-        p.R('#6f8e9c', px, py, 16, 16);
-        p.R(tint, px + 1, py + 1, 15, 15);
-        p.R('#cfe2ec', px + 1, py + 1, 15, 1);
-        p.R('#cfe2ec', px + 1, py + 1, 1, 15);
-        p.R('#9cb8c6', px + 1, py + 15, 15, 1);
-        p.R('#f4fbff', px + 3, py + 3, 3, 1);
-      }
-    }
-  },
-  server(p, x, y, tx, ty) {
-    p.R('#10151f', x, y, 32, 32);
-    p.R('#1c2638', x + 1, y + 1, 31, 31);
-    p.R('#2a3854', x + 1, y + 1, 31, 1);
-    for (let py = 4; py < 30; py += 4) for (let px = 4; px < 30; px += 4) p.R('#121a28', x + px, y + py, 2, 2);
-    if (tx % 3 === 1) {
-      p.R('#0a0f18', x + 14, y, 4, 32);
-      p.G('#1560a0', x + 15, y, 2, 32);
-      if ((ty + tx) % 2 === 0) {
-        p.G('#6fe5ff', x + 15, y + 12, 2, 3);
-        p.twinkle({ x: x + 15, y: y + 12, w: 2, h: 3, colors: ['#e8ffff', '#6fe5ff'], period: 1.4, phase: rng(tx, ty, 9), duty: 0.2 });
-      }
-    }
-  },
-  security(p, x, y, tx, ty) {
-    const dark = (tx + ty) % 2 === 0;
-    p.R('#170a0d', x, y, 32, 32);
-    p.R(dark ? '#2b1419' : '#341a20', x + 1, y + 1, 31, 31);
-    p.R(dark ? '#3c2128' : '#46262e', x + 1, y + 1, 31, 1);
-    p.R(dark ? '#3c2128' : '#46262e', x + 1, y + 1, 1, 31);
-    if (rng(tx, ty, 4) > 0.82) {
-      for (let i = 0; i < 3; i++) {
-        for (let k = 0; k < 6; k++) p.R('#8a1c2c', x + 8 + i * 6 + k % 3, y + 13 + k, 2, 1);
-      }
-    }
-  },
-  vault(p, x, y, tx, ty) {
-    for (let sy = 0; sy < 2; sy++) {
-      for (let sx = 0; sx < 2; sx++) {
-        const px = x + sx * 16;
-        const py = y + sy * 16;
-        p.R('#3e2c0e', px, py, 16, 16);
-        p.R(rng(tx * 2 + sx, ty * 2 + sy, 2) > 0.5 ? '#7c5c22' : '#866428', px + 1, py + 1, 14, 14);
-        p.R('#b89040', px + 1, py + 1, 14, 1);
-        p.R('#b89040', px + 1, py + 1, 1, 14);
-        p.R('#56401a', px + 1, py + 14, 14, 1);
-        for (const [rx, ry] of [[3, 3], [12, 3], [3, 12], [12, 12]]) {
-          p.R('#e0c070', px + rx, py + ry, 1, 1);
-          p.R('#4a3610', px + rx + 1, py + ry + 1, 1, 1);
-        }
-      }
-    }
-  },
-  utility(p, x, y, tx, ty, level) {
-    p.R('#46464c', x, y, 32, 32);
-    for (let i = 0; i < 18; i++) {
-      p.R(rng(tx, ty, i) > 0.5 ? '#525258' : '#3c3c42', x + Math.floor(rng(tx, ty, i + 30) * 31), y + Math.floor(rng(ty, tx, i + 60) * 31), 1 + (i % 2), 1);
-    }
-    if (rng(tx, ty, 5) > 0.8) {
-      for (let i = 0; i < 9; i++) p.R('#2e2e33', x + 6 + i + Math.floor(Math.sin(i) * 2), y + 10 + i, 2, 1);
-    }
-    if (rng(tx, ty, 6) > 0.86) {
-      p.R('#2b2b30', x + 10, y + 16, 12, 6);
-      p.R('#232328', x + 12, y + 17, 8, 4);
-    }
-    const wallAbove = isWall(level, tx, ty - 1);
-    if (wallAbove) {
-      for (let i = -8; i < 32; i += 8) {
-        for (let k = 0; k < 4; k++) {
-          p.R('#e0b020', x + Math.max(0, i + k), y + 3 + k, Math.min(4, 32 - Math.max(0, i + k)), 1);
-        }
-      }
-      p.R('#1c1c1c', x, y + 2, 32, 1);
-      p.R('#1c1c1c', x, y + 7, 32, 1);
-    }
-  },
-  corridor(p, x, y, tx, ty) {
-    p.R('#1f2432', x, y, 32, 32);
-    p.R('#2c3346', x + 1, y + 1, 31, 31);
-    p.R('#3a4460', x + 1, y + 1, 31, 1);
-    p.R('#3a4460', x + 1, y + 1, 1, 31);
-    p.R('#242a3a', x + 1, y + 31, 31, 1);
-    if ((tx + ty) % 2 === 0) {
-      p.R('#151822', x + 14, y + 14, 4, 4);
-      p.G('#4a8aff', x + 15, y + 15, 2, 2);
-    }
-  },
-  extraction(p, x, y, tx, ty) {
-    p.R('#0c2622', x, y, 32, 32);
-    p.R('#123430', x + 1, y + 1, 31, 31);
-    p.R('#1c4a44', x + 1, y + 1, 31, 1);
-    p.R('#1c4a44', x + 1, y + 1, 1, 31);
-    if ((tx + ty) % 2 === 0) p.G('#1a6a4a', x + 15, y + 15, 2, 2);
-  },
-};
-
-export function isWall(level, tx, ty) {
-  const grid = level.grid;
-  if (tx < 0 || ty < 0 || tx >= grid.width || ty >= grid.height) return true;
-  return grid.get(tx, ty) === TILE_WALL;
+function roomAt(level, tx, ty) {
+  for (const room of level.rooms) {
+    if (tx >= room.x && tx < room.x + room.width && ty >= room.y && ty < room.y + room.height) return room;
+  }
+  return null;
 }
 
-export function roomAt(level, tx, ty) {
-  const columns = Math.max(...level.rooms.map((room) => room.column)) + 1;
-  const rows = Math.max(...level.rooms.map((room) => room.row)) + 1;
-  const col = Math.min(columns - 1, Math.max(0, Math.floor(tx / ROOM_WIDTH_TILES)));
-  const row = Math.min(rows - 1, Math.max(0, Math.floor(ty / ROOM_HEIGHT_TILES)));
-  return level.rooms[row * columns + col];
-}
-
-// ---------------------------------------------------------------- walls
-function paintWall(p, theme, level, x, y, tx, ty) {
-  const w = theme.wall;
-  const below = !isWall(level, tx, ty + 1);
-  const above = !isWall(level, tx, ty - 1);
-  const left = !isWall(level, tx - 1, ty);
-  const right = !isWall(level, tx + 1, ty);
-  const cap = below ? 12 : 32;
-  p.R(w.top, x, y, 32, cap);
-  // Cap texture: tech grooves.
-  for (let gy = 4; gy < cap - 2; gy += 8) p.R(w.topLo, x + 2, y + gy, 28, 1);
-  for (let i = 0; i < 4; i++) p.R(w.topHi, x + Math.floor(rng(tx, ty, i) * 30), y + 2 + Math.floor(rng(ty, tx, i) * (cap - 4)), 2, 1);
-  if (above) {
-    p.R(w.topHi, x, y, 32, 2);
-    if (theme.capGlow) p.G(w.trim, x, y, 32, 1);
-  }
-  if (left) {
-    p.R(w.topLo, x, y, 2, cap);
-    if (theme.capGlow) p.G(w.trim, x, y, 1, cap);
-  }
-  if (right) {
-    p.R(w.topLo, x + 30, y, 2, cap);
-    if (theme.capGlow) p.G(w.trim, x + 31, y, 1, cap);
-  }
-  if (!below) return;
-  p.R(w.topHi, x, y + 11, 32, 1);
-  p.R(w.faceHi, x, y + 12, 32, 2);
-  p.R(w.face, x, y + 14, 32, 15);
-  p.R(w.faceLo, x, y + 27, 32, 2);
-  p.R(w.base, x, y + 29, 32, 3);
-  p.R(w.faceLo, x + (tx % 2 ? 0 : 16), y + 14, 1, 13);
-  p.G(w.trim, x, y + 16, 32, 1);
-  if (theme.id === 'core' || theme.id === 'neon') p.G(w.trim2, x, y + 26, 32, 1);
-  decorateFace(p, theme, x, y, tx, ty);
-}
-
-function decorateFace(p, theme, x, y, tx, ty) {
-  const r = rng(tx, ty, 21);
-  const w = theme.wall;
-  switch (theme.id) {
-    case 'skyline': {
-      if (r > 0.45) {
-        p.R('#060812', x + 3, y + 18, 26, 9);
-        p.R('#0c1430', x + 4, y + 19, 24, 7);
-        for (let i = 0; i < 12; i++) {
-          const bx = x + 4 + Math.floor(rng(tx, ty, i + 40) * 22);
-          const bh = 2 + Math.floor(rng(ty, tx, i + 40) * 5);
-          p.R('#141c3c', bx, y + 26 - bh, 3, bh);
-          if (rng(tx, ty, i + 70) > 0.5) p.G(rng(tx, ty, i) > 0.5 ? '#ffd27a' : '#7ad8ff', bx + 1, y + 26 - bh + 1, 1, 1);
-        }
-        p.R('#3a4468', x + 15, y + 18, 1, 9);
-        p.light(x + 16, y + 44, 40, '#6a90ff', 0.35);
-      } else if (r < 0.2) {
-        p.R('#1a1a24', x + 13, y + 19, 6, 4);
-        p.G('#ffd28a', x + 14, y + 22, 4, 2);
-        p.light(x + 16, y + 40, 56, '#ffc070', 0.7);
-      }
-      break;
-    }
-    case 'neon': {
-      if (r > 0.6) {
-        const color = r > 0.8 ? '#ff4fd8' : '#29e0ff';
-        const shape = Math.floor(rng(tx, ty, 5) * 3);
-        if (shape === 0) {
-          for (let i = 0; i < 6; i++) p.G(color, x + 10 + i, y + 19 + Math.abs(3 - i), 2, 1);
-        } else if (shape === 1) {
-          p.G(color, x + 9, y + 19, 14, 1);
-          p.G(color, x + 9, y + 24, 14, 1);
-          p.G(color, x + 9, y + 19, 1, 6);
-          p.G(color, x + 22, y + 19, 1, 6);
-        } else {
-          for (let i = 0; i < 5; i++) p.G(color, x + 8 + i * 4, y + 20 + (i % 2) * 3, 2, 2);
-        }
-        p.light(x + 16, y + 42, 60, color, 0.8);
-        p.twinkle({ x: x + 8, y: y + 18, w: 16, h: 8, colors: ['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)'], period: 3 + r * 4, phase: r, duty: 0.94 });
-      }
-      break;
-    }
-    case 'greenhouse': {
-      if (r > 0.35) {
-        for (let i = 0; i < 6; i++) {
-          const vx = x + Math.floor(rng(tx, ty, i + 3) * 30);
-          const length = 4 + Math.floor(rng(ty, tx, i + 3) * 16);
-          for (let k = 0; k < length; k++) p.R(k % 3 ? '#3a8a3a' : '#5ad65a', vx + Math.round(Math.sin(k / 2 + i) * 1), y + 12 + k, 1, 1);
-          if (length > 12) p.R('#6ae86a', vx - 1, y + 12 + length, 3, 2);
-        }
-        if (r > 0.82) {
-          p.G('#b8ff5a', x + 8, y + 24, 2, 2);
-          p.G('#5affd8', x + 20, y + 22, 2, 2);
-          p.light(x + 16, y + 40, 44, '#9aff6a', 0.55);
-        }
-      }
-      break;
-    }
-    case 'cryo': {
-      for (let i = 0; i < 8; i++) {
-        const length = 1 + Math.floor(rng(tx, ty, i + 11) * 5);
-        p.R('#f2faff', x + 2 + i * 4, y + 29, 1, length);
-        p.R('#c8e8ff', x + 2 + i * 4, y + 29 + length, 1, 1);
-      }
-      if (r > 0.65) {
-        p.R('#2a4a6a', x + 6, y + 18, 20, 7);
-        for (let i = 0; i < 5; i++) p.G('#aef4ff', x + 8 + i * 4, y + 20, 2, 3);
-        p.light(x + 16, y + 42, 48, '#9ae8ff', 0.6);
-      }
-      break;
-    }
-    case 'foundry': {
-      if (r > 0.62) {
-        p.R('#1a0e08', x + 6, y + 18, 20, 9);
-        for (let i = 0; i < 4; i++) p.G(i % 2 ? '#ff6a1a' : '#ffb020', x + 8 + i * 4, y + 20, 3, 5);
-        p.light(x + 16, y + 44, 70, '#ff7a2a', 0.95);
-        p.twinkle({ x: x + 8, y: y + 20, w: 15, h: 5, colors: ['rgba(255,220,120,0.5)', 'rgba(0,0,0,0)'], period: 0.5 + r, phase: r, duty: 0.3 });
-      } else if (r < 0.3) {
-        p.R('#3a2618', x, y + 19, 32, 4);
-        p.R('#6a4a30', x, y + 19, 32, 1);
-        p.R('#24160e', x, y + 22, 32, 1);
-        for (let i = 4; i < 32; i += 12) p.R('#8a6040', x + i, y + 18, 3, 6);
-      }
-      break;
-    }
-    case 'core': {
-      if (r > 0.4) {
-        p.R('#021008', x + 4, y + 18, 24, 7);
-        for (let i = 0; i < 10; i++) {
-          const color = rng(tx, ty, i) > 0.8 ? '#eaffea' : '#3dff8f';
-          const lx = x + 5 + (i % 5) * 5;
-          const ly = y + 19 + Math.floor(i / 5) * 3;
-          p.G(color, lx, ly, 2, 1);
-          p.twinkle({ x: lx, y: ly, w: 2, h: 1, colors: ['#021008', color], period: 0.6 + rng(tx, ty, i + 5) * 2, phase: rng(ty, tx, i), duty: 0.35 });
-        }
-        p.light(x + 16, y + 40, 44, '#3dff8f', 0.45);
-      }
-      break;
-    }
-    default:
-      break;
-  }
-  if (w.lamp && r > 0.2 && r < 0.3) p.light(x + 16, y + 40, 50, w.lamp, 0.5);
-}
-
-function paintDoor(p, theme, level, x, y, tx, ty) {
-  const horizontal = isWall(level, tx - 1, ty) && isWall(level, tx + 1, ty);
-  p.R('#101218', x, y, 32, 32);
-  p.R('#262a36', x + 2, y + 2, 28, 28);
-  for (let i = 4; i < 28; i += 4) p.R('#1c1f28', horizontal ? x + 3 : x + i, horizontal ? y + i : y + 3, horizontal ? 26 : 1, horizontal ? 1 : 26);
-  const frame = theme.door.frame;
-  if (horizontal) {
-    p.R(theme.wall.faceLo, x, y, 4, 32);
-    p.R(theme.wall.faceLo, x + 28, y, 4, 32);
-    p.R(frame, x + 1, y, 2, 32);
-    p.R(frame, x + 29, y, 2, 32);
-    p.G(theme.door.light, x + 2, y + 16, 1, 3);
-    p.G(theme.door.light, x + 29, y + 16, 1, 3);
-  } else {
-    p.R(theme.wall.faceLo, x, y, 32, 4);
-    p.R(theme.wall.faceLo, x, y + 28, 32, 4);
-    p.R(frame, x, y + 1, 32, 2);
-    p.R(frame, x, y + 29, 32, 2);
-    p.G(theme.door.light, x + 15, y + 2, 3, 1);
-    p.G(theme.door.light, x + 15, y + 29, 3, 1);
-  }
-  return horizontal ? 'h' : 'v';
-}
-
-// Ambient occlusion and wall reflections on floors.
-function floorShading(p, theme, level, x, y, tx, ty) {
-  if (isWall(level, tx, ty - 1)) {
-    p.ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    p.ctx.fillRect(x, y, 32, 3);
-    p.ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    p.ctx.fillRect(x, y + 3, 32, 3);
-    if (theme.reflect) {
-      p.ctx.fillStyle = theme.reflect;
-      p.ctx.fillRect(x, y + 8, 32, 1);
-    }
-  }
-  if (isWall(level, tx - 1, ty)) {
-    p.ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    p.ctx.fillRect(x, y, 3, 32);
-  }
-  if (isWall(level, tx + 1, ty)) {
-    p.ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    p.ctx.fillRect(x + 30, y, 2, 32);
-  }
-}
-
-function floorDecal(p, theme, x, y, tx, ty) {
-  const r = rng(tx, ty, 77);
-  const ox = Math.floor(rng(tx, ty, 78) * 18) + 4;
-  const oy = Math.floor(rng(ty, tx, 79) * 18) + 4;
-  switch (theme.id) {
-    case 'cryo':
-      if (r > 0.55) {
-        for (let i = 0; i < 12; i++) {
-          p.R(i % 3 ? '#e8f6ff' : '#ffffff', x + ox + Math.floor(rng(tx + i, ty, 80) * 10) - 5, y + oy + Math.floor(rng(ty, tx + i, 81) * 6) - 3, 1 + (i % 2), 1);
-        }
-      }
-      break;
-    case 'greenhouse':
-      if (r > 0.7) {
-        for (let i = 0; i < 7; i++) p.R(i % 2 ? '#3f8a3a' : '#5ab04a', x + ox + (i % 4) * 2, y + oy + Math.floor(i / 2), 3, 1);
-      } else if (r < 0.1) {
-        p.R('#6ab83a', x + ox, y + oy, 2, 3);
-        p.R('#8ad84a', x + ox + 1, y + oy - 1, 2, 1);
-      }
-      break;
-    case 'foundry':
-      if (r > 0.82) {
-        for (let i = 0; i < 8; i++) p.G(i % 3 ? '#ff6a1a' : '#ffb020', x + ox + i, y + oy + Math.round(Math.sin(i * 1.3) * 2), 1, 1);
-        p.light(x + ox + 4, y + oy, 20, '#ff6a1a', 0.3);
-      } else if (r < 0.2) {
-        p.ctx.fillStyle = 'rgba(0,0,0,0.25)';
-        p.ctx.fillRect(x + ox - 3, y + oy - 2, 9, 5);
-      }
-      break;
-    case 'neon':
-      if (r > 0.7) {
-        for (let i = 0; i < 4; i++) p.R(['#ff4fd8', '#29e0ff', '#ffe23d', '#7aff6a'][i], x + Math.floor(rng(tx, ty, 90 + i) * 28) + 2, y + Math.floor(rng(ty, tx, 94 + i) * 28) + 2, 1, 1);
-      }
-      break;
-    case 'core':
-      if (tx % 4 === 2) {
-        p.R('#051a10', x + 20, y, 3, 32);
-        p.R('#0c3a22', x + 21, y, 1, 32);
-      }
-      break;
-    case 'skyline':
-      if (r > 0.9) {
-        p.R('#e6e6f2', x + ox, y + oy, 6, 5);
-        p.R('#a0a0b8', x + ox + 1, y + oy + 1, 4, 1);
-      }
-      break;
-    default:
-      break;
-  }
-}
-
-// Blur the emissive layer at quarter resolution into a bloom texture.
-function buildGlow(emitCanvas) {
-  const scale = 4;
-  const [small, sctx] = makeCanvas(Math.ceil(emitCanvas.width / scale), Math.ceil(emitCanvas.height / scale));
-  sctx.imageSmoothingEnabled = true;
-  sctx.drawImage(emitCanvas, 0, 0, small.width, small.height);
-  const image = sctx.getImageData(0, 0, small.width, small.height);
-  const { data, width, height } = image;
-  const buffer = new Float32Array(data.length);
-  for (let i = 0; i < data.length; i++) buffer[i] = data[i];
-  const temp = new Float32Array(data.length);
-  const radius = 2;
-  for (let pass = 0; pass < 2; pass++) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        for (let c = 0; c < 4; c++) {
-          let sum = 0;
-          for (let k = -radius; k <= radius; k++) {
-            const xx = Math.min(width - 1, Math.max(0, x + k));
-            sum += buffer[(y * width + xx) * 4 + c];
-          }
-          temp[(y * width + x) * 4 + c] = sum / (radius * 2 + 1);
-        }
-      }
-    }
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        for (let c = 0; c < 4; c++) {
-          let sum = 0;
-          for (let k = -radius; k <= radius; k++) {
-            const yy = Math.min(height - 1, Math.max(0, y + k));
-            sum += temp[(yy * width + x) * 4 + c];
-          }
-          buffer[(y * width + x) * 4 + c] = sum / (radius * 2 + 1);
-        }
-      }
-    }
-  }
-  for (let i = 0; i < data.length; i += 4) {
-    const alpha = buffer[i + 3] / 255;
-    const boost = Math.min(1, alpha * 2.2);
-    data[i] = alpha > 0 ? Math.min(255, buffer[i] / alpha) : 0;
-    data[i + 1] = alpha > 0 ? Math.min(255, buffer[i + 1] / alpha) : 0;
-    data[i + 2] = alpha > 0 ? Math.min(255, buffer[i + 2] / alpha) : 0;
-    data[i + 3] = Math.round(boost * 255);
-  }
-  sctx.putImageData(image, 0, 0);
-  return { canvas: small, scale };
+function drawFloorVent(ctx, x, y) {
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillRect(x + 5, y + 6, 22, 20);
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 0.8;
+  ctx.strokeRect(x + 5.4, y + 6.4, 21.2, 19.2);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  for (let sy = y + 9; sy < y + 24; sy += 3) ctx.fillRect(x + 7, sy, 18, 1.2);
 }
 
 export function prerenderLevel(level, theme) {
-  const grid = level.grid;
-  const painter = new Painter(grid.width * 32, grid.height * 32);
+  const worldW = level.grid.width * TILE_PX;
+  const worldH = level.grid.height * TILE_PX;
+  const [canvas, ctx] = makeCanvas(worldW * BAKE_SCALE, worldH * BAKE_SCALE);
+  ctx.scale(BAKE_SCALE, BAKE_SCALE);
+
   const doors = [];
-  for (let ty = 0; ty < grid.height; ty++) {
-    for (let tx = 0; tx < grid.width; tx++) {
-      const x = tx * 32;
-      const y = ty * 32;
-      const cell = grid.get(tx, ty);
-      if (cell === TILE_WALL) paintWall(painter, theme, level, x, y, tx, ty);
-      else if (cell === TILE_DOOR) doors.push({ tx, ty, orientation: paintDoor(painter, theme, level, x, y, tx, ty), open: 0 });
-      else {
-        const role = roomAt(level, tx, ty).role;
-        (FLOORS[role] || FLOORS.corridor)(painter, x, y, tx, ty, level);
-        floorShading(painter, theme, level, x, y, tx, ty);
+  const twinkles = [];
+  const lights = [];
+
+  // 1. Rich room-role floor materials & architectural slab craftsmanship
+  for (let ty = 0; ty < level.grid.height; ty++) {
+    for (let tx = 0; tx < level.grid.width; tx++) {
+      const cell = level.grid.cells[ty * level.grid.width + tx];
+      const wx = tx * TILE_PX;
+      const wy = ty * TILE_PX;
+      if (cell === TILE_WALL) continue;
+
+      const room = roomAt(level, tx, ty);
+      const role = room ? room.role : 'corridor';
+      const base = theme.floor[role] || theme.floor.corridor;
+      ctx.fillStyle = base;
+      ctx.fillRect(wx, wy, TILE_PX, TILE_PX);
+
+      // Subtle architectural slab variation
+      const h = hash2(tx * 7, ty * 11, level.seed);
+      if (h > 0.64) {
+        ctx.fillStyle = 'rgba(255,255,255,0.028)';
+        ctx.fillRect(wx, wy, TILE_PX, TILE_PX);
+      } else if (h < 0.24) {
+        ctx.fillStyle = 'rgba(0,0,0,0.065)';
+        ctx.fillRect(wx, wy, TILE_PX, TILE_PX);
+      }
+
+      // Role-specific rich floor textures
+      if (role === 'office' || role === 'lounge') {
+        // Subtle 2-plank architectural slate & inset woven carpet inside room interior
+        ctx.strokeStyle = theme.gridLine;
+        ctx.lineWidth = 0.65;
+        ctx.strokeRect(wx + 0.3, wy + 0.3, TILE_PX - 0.6, TILE_PX - 0.6);
+        if (room && tx > room.x + 1 && tx < room.x + room.width - 2 && ty > room.y + 1 && ty < room.y + room.height - 2) {
+          ctx.fillStyle = theme.rug || 'rgba(255,255,255,0.04)';
+          ctx.fillRect(wx, wy, TILE_PX, TILE_PX);
+          // Subtle woven texture lines
+          ctx.fillStyle = 'rgba(255,255,255,0.03)';
+          for (let ry = 2; ry < TILE_PX; ry += 4) ctx.fillRect(wx, wy + ry, TILE_PX, 1);
+          // Crisp woven carpet border edges
+          ctx.fillStyle = 'rgba(255,255,255,0.11)';
+          if (tx === room.x + 2) ctx.fillRect(wx, wy, 1.5, TILE_PX);
+          if (tx === room.x + room.width - 3) ctx.fillRect(wx + TILE_PX - 1.5, wy, 1.5, TILE_PX);
+          if (ty === room.y + 2) ctx.fillRect(wx, wy, TILE_PX, 1.5);
+          if (ty === room.y + room.height - 3) ctx.fillRect(wx, wy + TILE_PX - 1.5, TILE_PX, 1.5);
+        }
+      } else if (role === 'server') {
+        // Raised perforated data-center tile grid + recessed fiber trays
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(wx + 0.4, wy + 0.4, TILE_PX - 0.8, TILE_PX - 0.8);
+        ctx.fillStyle = 'rgba(0,0,0,0.20)';
+        for (let py = 5; py < 28; py += 6) {
+          for (let px = 5; px < 28; px += 6) ctx.fillRect(wx + px, wy + py, 2.2, 2.2);
+        }
+        if (tx % 3 === 1) {
+          ctx.fillStyle = 'rgba(0,0,0,0.34)';
+          ctx.fillRect(wx + 12, wy, 8, TILE_PX);
+          ctx.fillStyle = 'rgba(126,196,232,0.28)';
+          ctx.fillRect(wx + 14.5, wy, 1.2, TILE_PX);
+          ctx.fillStyle = 'rgba(230,178,76,0.20)';
+          ctx.fillRect(wx + 17, wy, 1, TILE_PX);
+        }
+      } else if (role === 'lab') {
+        // Crisp 2x2 laboratory ceramic tiles with subtle specular corner highlight
+        ctx.strokeStyle = 'rgba(215,240,248,0.085)';
+        ctx.lineWidth = 0.65;
+        for (let sy = 0; sy < 2; sy++) {
+          for (let sx = 0; sx < 2; sx++) {
+            ctx.strokeRect(wx + sx * 16 + 0.35, wy + sy * 16 + 0.35, 15.3, 15.3);
+          }
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fillRect(wx + 2, wy + 2, 4, 1);
+        ctx.fillRect(wx + 18, wy + 18, 4, 1);
+      } else if (role === 'vault') {
+        // Heavy armored steel floor plating with bolted rivets & brass perimeter accents
+        ctx.strokeStyle = 'rgba(230,178,76,0.12)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(wx + 0.5, wy + 0.5, TILE_PX - 1, TILE_PX - 1);
+        ctx.fillStyle = 'rgba(230,178,76,0.24)';
+        ctx.fillRect(wx + 3, wy + 3, 2, 2);
+        ctx.fillRect(wx + 27, wy + 3, 2, 2);
+        ctx.fillRect(wx + 3, wy + 27, 2, 2);
+        ctx.fillRect(wx + 27, wy + 27, 2, 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+        ctx.beginPath();
+        ctx.moveTo(wx + 6, wy + 16); ctx.lineTo(wx + 26, wy + 16);
+        ctx.stroke();
+      } else if (role === 'security') {
+        // High-contrast tactical dark tread tiles + subtle crimson perimeter stripe
+        ctx.fillStyle = (tx + ty) % 2 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(wx, wy, TILE_PX, TILE_PX);
+        ctx.strokeStyle = 'rgba(224,82,99,0.09)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(wx + 0.4, wy + 0.4, TILE_PX - 0.8, TILE_PX - 0.8);
+        if (room && (tx === room.x + 1 || tx === room.x + room.width - 2 || ty === room.y + 1 || ty === room.y + room.height - 2)) {
+          ctx.fillStyle = 'rgba(224,82,99,0.14)';
+          ctx.fillRect(wx + 4, wy + 15, 24, 1.5);
+        }
+      } else if (role === 'extraction') {
+        // Industrial extraction bay tiles with emerald safety border markings
+        ctx.strokeStyle = 'rgba(82,199,140,0.14)';
+        ctx.lineWidth = 0.75;
+        ctx.strokeRect(wx + 0.4, wy + 0.4, TILE_PX - 0.8, TILE_PX - 0.8);
+        ctx.fillStyle = 'rgba(82,199,140,0.08)';
+        ctx.fillRect(wx + 2, wy + 2, 4, 1.5);
+        ctx.fillRect(wx + 26, wy + 28.5, 4, 1.5);
+      } else {
+        // Corridor / utility deck plates with clean expansion joints & directional runner
+        ctx.strokeStyle = theme.gridLine;
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(wx + 0.35, wy + 0.35, TILE_PX - 0.7, TILE_PX - 0.7);
+        if (role === 'utility' && hash2(tx, ty, 19) > 0.82) {
+          drawFloorVent(ctx, wx, wy);
+        } else if (role === 'corridor' && hash2(tx, ty, 23) > 0.88 && !isDoor(level, tx, ty)) {
+          drawFloorVent(ctx, wx, wy);
+        }
+      }
+
+      // Subtle architectural caution threshold near doors
+      if (isDoor(level, tx, ty - 1) || isDoor(level, tx, ty + 1) || isDoor(level, tx - 1, ty) || isDoor(level, tx + 1, ty)) {
+        ctx.fillStyle = 'rgba(230,178,76,0.08)';
+        ctx.fillRect(wx + 2, wy + 2, TILE_PX - 4, TILE_PX - 4);
+      }
+
+      // Grounded wall-base ambient occlusion shadows onto floor
+      if (isWall(level, tx, ty - 1)) {
+        const grad = ctx.createLinearGradient(0, wy, 0, wy + 12);
+        grad.addColorStop(0, 'rgba(0,0,0,0.42)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(wx, wy, TILE_PX, 12);
+      }
+      if (isWall(level, tx - 1, ty)) {
+        const grad = ctx.createLinearGradient(wx, 0, wx + 8, 0);
+        grad.addColorStop(0, 'rgba(0,0,0,0.28)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(wx, wy, 8, TILE_PX);
+      }
+
+      if (cell === TILE_DOOR) {
+        const horizontal = isWall(level, tx - 1, ty) || isWall(level, tx + 1, ty);
+        doors.push({ tx, ty, orientation: horizontal ? 'h' : 'v', open: 0 });
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        if (horizontal) ctx.fillRect(wx + 1, wy + 11, TILE_PX - 2, 10);
+        else ctx.fillRect(wx + 11, wy + 1, 10, TILE_PX - 2);
       }
     }
   }
-  // Sector mood: a colour wash over the floors and scattered floor decals.
-  const wash = theme.floorWash;
-  for (let ty = 0; ty < grid.height; ty++) {
-    for (let tx = 0; tx < grid.width; tx++) {
-      if (grid.get(tx, ty) === TILE_WALL) continue;
-      if (wash) {
-        painter.ctx.globalCompositeOperation = wash.mode || 'source-over';
-        painter.ctx.globalAlpha = wash.alpha;
-        painter.ctx.fillStyle = wash.color;
-        painter.ctx.fillRect(tx * 32, ty * 32, 32, 32);
-        painter.ctx.globalCompositeOperation = 'source-over';
-        painter.ctx.globalAlpha = 1;
+
+  // 2. Subtle architectural room floor stencils + soft overhead ceiling light pools
+  ctx.font = '700 7.5px "JetBrains Mono", ui-monospace, monospace';
+  ctx.textBaseline = 'top';
+  for (const room of level.rooms) {
+    if (room.role === 'corridor') continue;
+    const rx = (room.x + room.width * 0.5) * TILE_PX;
+    const ry = (room.y + room.height * 0.5) * TILE_PX;
+    const rad = Math.max(room.width, room.height) * TILE_PX * 0.52;
+    const pool = ctx.createRadialGradient(rx, ry, 8, rx, ry, rad);
+    pool.addColorStop(0, 'rgba(235,244,255,0.075)');
+    pool.addColorStop(0.65, 'rgba(220,234,252,0.025)');
+    pool.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = pool;
+    ctx.fillRect(room.x * TILE_PX, room.y * TILE_PX, room.width * TILE_PX, room.height * TILE_PX);
+
+    ctx.fillStyle = 'rgba(240,245,255,0.16)';
+    ctx.fillText(room.role.toUpperCase(), room.x * TILE_PX + 8, room.y * TILE_PX + 7);
+  }
+
+  // 3. Floor power/data cable traces feeding every terminal cleanly from nearest wall
+  ctx.strokeStyle = 'rgba(126,196,232,0.18)';
+  ctx.lineWidth = 1.5;
+  for (const t of level.terminals) {
+    const tx = t.position[0];
+    const ty = t.position[1];
+    ctx.beginPath();
+    ctx.moveTo(tx, ty + 4);
+    ctx.lineTo(tx, ty - 26);
+    ctx.stroke();
+    // Soft warm terminal ambient floor glow baked onto floor
+    const glow = ctx.createRadialGradient(tx, ty, 4, tx, ty, 54);
+    glow.addColorStop(0, 'rgba(230,178,76,0.16)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(tx - 54, ty - 54, 108, 108);
+  }
+
+  // 4. Multi-layer 3/4 Architectural Walls with Structural Pillars, Glass Panes & Wall Sconces
+  for (let ty = 0; ty < level.grid.height; ty++) {
+    for (let tx = 0; tx < level.grid.width; tx++) {
+      if (!isWall(level, tx, ty)) continue;
+      const wx = tx * TILE_PX;
+      const wy = ty * TILE_PX;
+      const southFloor = ty + 1 < level.grid.height && !isWall(level, tx, ty + 1);
+      const northFloor = ty - 1 >= 0 && !isWall(level, tx, ty - 1);
+      const westFloor = tx - 1 >= 0 && !isWall(level, tx - 1, ty);
+      const eastFloor = tx + 1 < level.grid.width && !isWall(level, tx + 1, ty);
+      const corner = (southFloor || northFloor) && (westFloor || eastFloor);
+
+      // Wall cap slab
+      ctx.fillStyle = theme.wallCap;
+      ctx.fillRect(wx, wy, TILE_PX, TILE_PX);
+
+      if (southFloor) {
+        // 3/4 architectural front elevation
+        ctx.fillStyle = theme.wallFace;
+        ctx.fillRect(wx, wy + 14, TILE_PX, TILE_PX - 14);
+        // Recessed architectural panel inset
+        ctx.fillStyle = theme.wallPanel || 'rgba(0,0,0,0.18)';
+        ctx.fillRect(wx + 3, wy + 17, TILE_PX - 6, 10);
+        // Crown bevel & cap seam
+        ctx.fillStyle = theme.wallCrown;
+        ctx.fillRect(wx, wy + 13.5, TILE_PX, 1.2);
+        ctx.fillStyle = theme.wallJoint;
+        ctx.fillRect(wx, wy + 14.8, TILE_PX, 1);
+        // Baseboard kick-plate
+        ctx.fillStyle = 'rgba(0,0,0,0.44)';
+        ctx.fillRect(wx, wy + TILE_PX - 2.5, TILE_PX, 2.5);
+
+        // Periodic subtle architectural wall sconces & glazed partitions
+        const southRoom = roomAt(level, tx, ty + 1);
+        if ((tx + ty * 3) % 4 === 1 && !corner) {
+          // Recessed wall sconce bar casting warm downward light pool onto floor
+          ctx.fillStyle = 'rgba(255,242,216,0.65)';
+          ctx.fillRect(wx + 11, wy + 19, 10, 2);
+          const sGrad = ctx.createRadialGradient(wx + 16, wy + 34, 2, wx + 16, wy + 44, 34);
+          sGrad.addColorStop(0, theme.sconce || 'rgba(225,212,185,0.16)');
+          sGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = sGrad;
+          ctx.fillRect(wx - 18, wy + 28, 68, 52);
+        } else if (southRoom && (southRoom.role === 'office' || southRoom.role === 'lab') && (tx % 3 === 0) && !corner) {
+          // Subtle tinted architectural glass partition panel on office/lab walls
+          ctx.fillStyle = 'rgba(110,165,205,0.22)';
+          ctx.fillRect(wx + 4, wy + 17.5, TILE_PX - 8, 9);
+          ctx.strokeStyle = 'rgba(180,220,248,0.26)';
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(wx + 4.3, wy + 17.8, TILE_PX - 8.6, 8.4);
+          // Subtle diagonal glass reflection glint
+          ctx.strokeStyle = 'rgba(230,245,255,0.18)';
+          ctx.beginPath();
+          ctx.moveTo(wx + 8, wy + 25.5); ctx.lineTo(wx + 14, wy + 18.5);
+          ctx.stroke();
+        }
+      } else {
+        // Solid roof/ceiling slab with crisp recessed architectural coffer
+        ctx.fillStyle = 'rgba(10,13,18,0.34)';
+        ctx.fillRect(wx + 2, wy + 2, TILE_PX - 4, TILE_PX - 4);
       }
-      if (grid.get(tx, ty) !== TILE_DOOR) floorDecal(painter, theme, tx * 32, ty * 32, tx, ty);
+
+      // Structural architectural pillar accents on exposed corners
+      if (corner) {
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(wx + 1, wy + 1, 4, 4);
+        ctx.fillRect(wx + TILE_PX - 5, wy + 1, 4, 4);
+      }
+
+      // Crisp edge crowns facing open floor
+      ctx.fillStyle = theme.wallCrown;
+      if (northFloor) ctx.fillRect(wx, wy, TILE_PX, 1.2);
+      if (westFloor) ctx.fillRect(wx, wy, 1.2, TILE_PX);
+      if (eastFloor) ctx.fillRect(wx + TILE_PX - 1.2, wy, 1.2, TILE_PX);
     }
   }
-  for (const prop of level.props) drawProp(painter, prop, theme, roomAt(level, prop.tileX, prop.tileY));
+
+  // 5. Cleaned Environment Atlas Props sorted back-to-front by bottom Y
+  const sortedProps = [...level.props].sort((a, b) => (a.tileY + a.height) - (b.tileY + b.height));
+  for (const prop of sortedProps) {
+    const px = prop.tileX * TILE_PX;
+    const py = prop.tileY * TILE_PX;
+    const pw = prop.width * TILE_PX;
+    const ph = prop.height * TILE_PX;
+
+    // Grounded contact shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.40)';
+    ctx.beginPath();
+    ctx.roundRect(px + 2, py + ph - 5, pw - 3, 7, 2);
+    ctx.fill();
+
+    sprites.drawProp(ctx, prop.kind, px, py, pw, ph);
+
+    if (prop.kind === 'server' || prop.kind === 'console') {
+      const lx = px + pw * 0.5;
+      const ly = py + ph * 0.45;
+      lights.push({ x: lx, y: ly, radius: 36, color: theme.accent, strength: 0.16 });
+      twinkles.push({
+        x: px + Math.round(pw * 0.35),
+        y: py + Math.round(ph * 0.36),
+        colorA: theme.accent,
+        colorB: 'rgba(255,255,255,0.10)',
+        period: 1.1 + hash2(prop.tileX, prop.tileY, 7) * 1.8,
+        phase: hash2(prop.tileY, prop.tileX, 3),
+      });
+    }
+  }
+
   return {
-    canvas: painter.canvas,
-    glow: buildGlow(painter.emitCanvas),
-    lights: painter.lights,
-    twinkles: painter.twinkles,
+    canvas,
+    width: worldW,
+    height: worldH,
+    lights,
+    twinkles,
     doors,
+    atlasVersion: sprites.loadedCount,
   };
-}
-
-// Top-down overview used by the map selector and the HUD minimap.
-const MINIMAP_ROLE = {
-  office: '#7a5130', lounge: '#6c2238', lab: '#9cb8c6', server: '#26365a', security: '#46262e',
-  vault: '#9a7430', utility: '#56565c', corridor: '#343c52', extraction: '#1a5a4a',
-};
-
-export function renderMinimap(level, theme, cell = 3) {
-  const grid = level.grid;
-  const [canvas, ctx] = makeCanvas(grid.width * cell, grid.height * cell);
-  const blocked = new Set();
-  for (const prop of level.props) {
-    for (let dx = 0; dx < prop.width; dx++) for (let dy = 0; dy < prop.height; dy++) blocked.add((prop.tileY + dy) * grid.width + prop.tileX + dx);
-  }
-  for (let ty = 0; ty < grid.height; ty++) {
-    for (let tx = 0; tx < grid.width; tx++) {
-      const value = grid.get(tx, ty);
-      let color;
-      if (value === TILE_WALL) color = theme.wall.top;
-      else if (value === TILE_DOOR) color = theme.door.light;
-      else {
-        color = MINIMAP_ROLE[roomAt(level, tx, ty).role] || '#343c52';
-        if (blocked.has(ty * grid.width + tx)) color = '#0e0e16';
-      }
-      ctx.fillStyle = color;
-      ctx.fillRect(tx * cell, ty * cell, cell, cell);
-    }
-  }
-  return canvas;
 }

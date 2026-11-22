@@ -1,7 +1,12 @@
-// Loads the released policy weights and serves decisions from a worker, with
-// an in-page fallback. The weights are fetched once, lazily, with progress.
+// Loads the released FP32 policy weights lazily and serves live decisions
+// plus background AI Ghost Race trajectories from a Web Worker, with an
+// in-page fallback when workers are unavailable.
 
+import { POLICY_REPEAT, SIM_HZ } from '../core/config.js';
 import { PolicyNetwork } from '../core/policy.js';
+import { Simulation } from '../core/simulation.js';
+import { ObservationEncoder, createObservation } from '../core/observation.js';
+import { beforeTacticalTick, generateTacticalLevel, stepTacticalSecurity } from './tactical.js';
 
 const release = () => globalThis.GHOSTLINE_RELEASE || null;
 
@@ -15,7 +20,11 @@ export class AgentClient {
     this.error = '';
     this.worker = null;
     this.network = null;
+    this.buffer = null;
+    this.manifest = null;
     this.pending = new Map();
+    this.ghostPending = new Map();
+    this.ghostCache = new Map();
     this.nextId = 1;
     this.listeners = new Set();
     this.readyPromise = null;
@@ -102,6 +111,7 @@ export class AgentClient {
   }
 
   async start(buffer, manifest, workerUrl) {
+    this.manifest = manifest;
     if (!this.inPage && typeof Worker !== 'undefined' && workerUrl) {
       let worker;
       try {
@@ -126,11 +136,24 @@ export class AgentClient {
         return;
       } catch (error) {
         if (worker) worker.terminate();
-        // Fall back to in-page inference below. The buffer may have been
-        // transferred, so fetch it again from cache.
         buffer = await this.download(release());
       }
     }
+    if (!manifest?.tensors && release()?.manifestUrl) {
+      const resp = await fetch(release().manifestUrl);
+      if (resp.ok) manifest = await resp.json();
+    }
+    if (typeof document !== 'undefined' && !globalThis.GHOSTLINE_POLICY_NETWORK && release()?.policyRuntime) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = release().policyRuntime;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('policy runtime failed to load'));
+        document.head.appendChild(script);
+      });
+    }
+    this.manifest = manifest;
+    this.buffer = buffer;
     this.network = new PolicyNetwork(buffer, manifest);
   }
 
@@ -141,19 +164,29 @@ export class AgentClient {
     if (this.worker) this.worker.terminate();
     this.worker = null;
     this.network = null;
+    this.buffer = null;
     for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error(message)); }
     this.pending.clear();
+    for (const { reject, timer } of this.ghostPending.values()) { clearTimeout(timer); reject(new Error(message)); }
+    this.ghostPending.clear();
     this.emit();
   }
 
   receive(message) {
-    if (message.type !== 'action') return;
-    const entry = this.pending.get(message.id);
-    if (!entry) return;
-    this.pending.delete(message.id);
-    clearTimeout(entry.timer);
-    this.lastLatency = message.ms;
-    entry.resolve(message);
+    if (message.type === 'action') {
+      const entry = this.pending.get(message.id);
+      if (!entry) return;
+      this.pending.delete(message.id);
+      clearTimeout(entry.timer);
+      this.lastLatency = message.ms;
+      entry.resolve(message);
+    } else if (message.type === 'ghost') {
+      const entry = this.ghostPending.get(message.id);
+      if (!entry) return;
+      this.ghostPending.delete(message.id);
+      clearTimeout(entry.timer);
+      entry.resolve(message.ghost);
+    }
   }
 
   reset() {
@@ -163,8 +196,6 @@ export class AgentClient {
     this.pending.clear();
   }
 
-  // Synchronous decision when the network lives in this page (the no-worker
-  // fallback and deterministic QA); null when decisions go through the worker.
   decideSync(observation) {
     if (this.state !== 'ready' || !this.network) return null;
     const started = performance.now();
@@ -176,7 +207,6 @@ export class AgentClient {
     };
   }
 
-  // Resolves to { action, value, probabilities, hidden, ms }.
   decide(observation) {
     if (this.state !== 'ready') return Promise.reject(new Error('policy not ready'));
     if (this.worker) {
@@ -196,5 +226,64 @@ export class AgentClient {
       action, value: this.network.value, probabilities: this.network.probabilities.slice(),
       hidden: this.network.hidden.slice(), ms: this.lastLatency,
     });
+  }
+
+  // Record a complete deterministic AI Ghost trajectory for the given (seed, tier)
+  // in the background worker so human players can race the neural policy live.
+  async recordGhost(seed, tier, tactical = false) {
+    const key = `${tier}:${seed}:${tactical ? 't' : 'v1'}`;
+    if (this.ghostCache.has(key)) return this.ghostCache.get(key);
+    await this.load();
+    if (this.ghostCache.has(key)) return this.ghostCache.get(key);
+
+    let ghost;
+    if (this.worker) {
+      const id = this.nextId++;
+      ghost = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.ghostPending.delete(id);
+          reject(new Error('ghost simulation timed out'));
+        }, 25000);
+        this.ghostPending.set(id, { resolve, reject, timer });
+        this.worker.postMessage({ type: 'ghost', id, seed, tier, tactical });
+      });
+    } else if (this.buffer && this.manifest) {
+      const ghostNet = new PolicyNetwork(this.buffer, this.manifest);
+      const sim = new Simulation(seed, tier);
+      if (tactical) sim.reset(seed, tier, generateTacticalLevel(seed, tier));
+      const encoder = new ObservationEncoder(sim);
+      encoder.reset();
+      const obsBuf = createObservation();
+      const samples = [sim.player[0], sim.player[1], sim.heading[0], sim.heading[1], 0, sim.data, 0];
+      let tick = 0;
+      while (!sim.terminated && !sim.truncated && tick < 20000) {
+        const obs = encoder.observe(obsBuf);
+        const action = ghostNet.step(obs);
+        const decoded = ObservationEncoder.sanitize(sim, action);
+        for (let step = 0; step < POLICY_REPEAT && !sim.terminated && !sim.truncated; step++) {
+          if (tactical) beforeTacticalTick(sim);
+          sim.advance(decoded, 1);
+          if (tactical) stepTacticalSecurity(sim, 1 / SIM_HZ);
+          tick += 1;
+          if (tick % 3 === 0 || sim.terminated || sim.truncated) {
+            samples.push(sim.player[0], sim.player[1], sim.heading[0], sim.heading[1], decoded.dash && sim.dashEnergy > 0 ? 1 : 0, sim.data, sim.terminated || sim.truncated ? 1 : 0);
+          }
+        }
+      }
+      ghost = {
+        stride: 3, ticks: sim.elapsedTicks, durationSeconds: sim.elapsedSeconds,
+        success: sim.extracted, detections: sim.detections, damage: sim.damageTaken,
+        data: sim.data, quota: sim.level.quota, samples: new Float32Array(samples),
+      };
+    } else {
+      throw new Error('policy unavailable for ghost race');
+    }
+
+    if (this.ghostCache.size > 12) {
+      const first = this.ghostCache.keys().next().value;
+      this.ghostCache.delete(first);
+    }
+    this.ghostCache.set(key, ghost);
+    return ghost;
   }
 }

@@ -1,18 +1,18 @@
 # Web and Vercel deployment
 
-Ghostline's website target is the browser arcade in `web/arcade`: a static, dependency-free JavaScript build that runs the released rules and policy entirely in the page. Its initial interface is about 98 KiB, counting gzip-compressed HTML, JavaScript and CSS plus the self-hosted font. The build rejects an interface above 150 KiB. The earlier Pygbag build remains available locally and is described at the end of this page.
+Ghostline's website target is the static browser studio in `web/arcade`: a dependency-free JavaScript build that runs the released rules and policy entirely in the page. Its initial interface is under 150 KiB (about 149 KiB counting gzip-compressed HTML, JavaScript, and CSS plus the self-hosted Manrope and JetBrains Mono variable fonts). The build rejects an interface above 150 KiB and parses both output bundles before writing. Cleaned release sprite atlases load asynchronously with content-hashed immutable URLs. The earlier Pygbag build remains available locally and is described at the end of this page.
 
-## Browser arcade
+## Browser studio (`web/arcade`)
 
 ### What it is
 
-The arcade is a pixel-art presentation of the unchanged game. Watch the AI launches Ember Foundry directly. Play yourself starts the same mission without downloading the policy. Visitors can take control mid-run or start a complete human attempt from the results screen. Browse sectors presents all six facilities with separate Watch and Play actions. Six sectors pair one fixed contract each with a visual theme:
+The browser studio presents the unchanged deterministic simulation in an Architectural Noir interface powered by the project's cleaned three-quarter sprite atlases (with articulated 4-frame walking animations across all 8 directions including North/South) and analytic straight-line visibility geometry. Watch AI Run launches Ghostline Core (Level 6) with the Neural Policy Inspector docked on desktop screens (`>= 1180 px`), a live AI Decision Telemetry strip, and in-world Masked Entity Attention tethers; Play Mission launches Ember Foundry (Level 5) without downloading the policy. Both Watch AI and Play share identical **Tactical** mob density by default (up to 9 guards, 6 active alarm-dispatching cameras, live Response Drones, and exact-quota terminals with zero redundant nodes), while the Sector Browser also offers a one-click `v1 Benchmark` toggle for exact head-to-head runs against recorded `GhostlineEnv-v1` benchmark times. Visitors can press `Tab` (or tap `Map`) to open the Full Facility Blueprint Map, take control mid-run (`T`), or race a translucent hologram of the trained policy on the identical layout (`G`). AI sensor overlays — 24-ray LiDAR (`V`), strict Agent Sight Only (`O`), look-ahead waypoints, entity attention tethers, and off-screen target arrows — appear exclusively when the AI policy is active and stay hidden during human play. Browse 6 Sectors presents all six validation contracts plus a procedural seed generator:
 
-| Sector | Theme | Level | Seed | Recorded agent run |
+| Sector | Facility | Level | Seed | Recorded agent run |
 |---|---|---:|---:|---|
 | 01 | Skyline Offices | 1 | 1,000,001 | success, 19.2 s |
-| 02 | Neon Arcade | 2 | 1,008,017 | success, 17.4 s |
-| 03 | Greenhouse Lab | 3 | 1,016,006 | success, 23.4 s |
+| 02 | Signal Concourse (`neon`) | 2 | 1,008,017 | success, 17.4 s |
+| 03 | Botanical Lab (`greenhouse`) | 3 | 1,016,006 | success, 23.4 s |
 | 04 | Cryo Vault | 4 | 1,024,014 | success, 25.5 s |
 | 05 | Ember Foundry | 5 | 1,032,013 | success, 28.8 s |
 | 06 | Ghostline Core | 6 | 1,040,011 | success, 29.9 s |
@@ -56,17 +56,19 @@ Mission events and objectives appear by default. Inspect AI opens the policy's a
 
 How the AI works is addressable at `/#research`. It presents the held-out results, intervals, behavior-cloning and Dataset Aggregation training, the rejected reinforcement-learning pilot, and links to the evidence and known limits.
 
-### Rendering, sound and input
+### Rendering, visibility optics, sound and input
 
-- One world unit is one pixel and a tile is 32 px. The canvas has an integer number of device pixels per game pixel and is scaled with nearest-neighbour filtering, so pixel edges stay sharp on any screen. The logical resolution targets about 360 px on the short side: 640x360 on a 1080p laptop, 390 px wide on a portrait phone.
-- Each level is pre-rendered once: per-room floor materials, 3/4-view walls, props drawn procedurally inside their exact collision footprints, and sector decoration. Emissive pixels are blurred into a bloom texture, and lamps, screens and neon signs become baked light sources.
-- Every frame multiplies the scene by a light map (theme ambient, the runner's light, terminals, extraction, drones, and guard and camera vision cones ray-cast against walls), then adds bloom. Characters are procedural 8-direction sprites with walk cycles and outlines.
-- Sound effects and the adaptive score are synthesised with WebAudio at runtime; the site ships no audio files. The music intensifies with trace, chases and lockdown.
-- Native HTML buttons, links, ranges and checkboxes keep the pixel appearance while supporting keyboard focus. Blocking menus make the mission inert and stop simulation time; Tab stays inside the dialog, Escape closes it, and focus returns to the initiating control or canvas.
-- Keyboard while the canvas has focus: WASD or arrows, Shift to dash, Space to pulse, Esc to pause, R to restart, T to switch control, V or B to open inspection, M to mute, and F for fullscreen. Tab moves from the canvas into the interface. Touch screens get a fixed visible stick and labeled Dash and Pulse buttons in portrait and landscape. Held pointers clear on pause, cancellation, resize and focus loss.
-- First human play offers a skippable briefing. Context hints explain terminal linking, damage, trace and extraction. The runner has a cyan silhouette; terminal rings remain amber and extraction green. The camera reserves space for controls, and the facility overview shows the runner and static objectives.
-- Sound begins after a deliberate start gesture. Sound, volumes, CRT scanlines, screen shake, reduced motion, briefing completion and personal bests stay in `localStorage`. The game works with in-memory defaults when storage is unavailable.
-- Results show duration, quota, detections, damage and the route. Complete successful human runs receive a comparison only when their level and seed match a recorded AI reference. Mixed human/AI runs are excluded from comparisons and personal bests. Random facilities without a reference say so.
+- The viewport renders at native device pixel ratio (up to 2×) with sub-tick actor interpolation, smooth critically damped camera follow, gentle desktop cursor lookahead, and scroll-wheel tactical zoom.
+- Each facility pre-renders at 2× resolution (64 px per tile) with room-role floor materials (carpets, raised server grating, ceramic lab tiles, bolted vault steel, floor vents, cable conduits), beveled three-quarter walls with glazed partitions and wall sconces, animated pneumatic doors, and the cleaned environment-atlas props inside their exact collision footprints. Runners, guards, cameras, and response drones render from the cleaned character and diagonal-locomotion release atlases.
+- `visibility.js` merges contiguous wall and blocking-prop boundaries into minimal axis-aligned segments once per facility and computes corner-aware analytic ray-segment intersections. Both guard/camera vision cones and the runner's 360-degree visibility polygon project straight-line shadow edges that slide cleanly around walls, consoles, and doorways over a bright, readable explored-memory veil rather than stepping along tile squares.
+- `tactical.js` builds deterministic **Tactical Play** layouts for manual play without modifying `core/generation.js` or `core/simulation.js`: pruning terminals to exact quota (`sum(value) === quota`) and positioning denser patrolling guards and doorway-sweeping cameras across terminal rooms, central junctions, and extraction approaches with guaranteed spawn clearance and camera-safe hack tiles. `Watch AI` and `v1 Benchmark` runs keep the exact `GhostlineEnv-v1` generator untouched.
+- A live bottom-left Tactical Facility Map and expandable Full Facility Blueprint (`Tab` or `Map`) render room-role floorplans, doorways, active `+N` data nodes, extraction markers, guard patrol routes, camera sweeps, runner heading, and live AI Ghost position.
+- The Web Worker reuses its loaded weight buffer to simulate deterministic AI Ghost trajectories on either Tactical Play or verified `v1` layouts without blocking rendering, letting human players race a translucent policy hologram head-to-head.
+- The Neural Policy Inspector updates smoothly at 60 FPS using exponentially smoothed high-DPI canvases for the 15×15 local tensor (with `ALL`, `DANGER`, `GEOM`, and `MEM` channel filters), 36-action probability compass, Dash/Pulse/Top-1 bars, policy entropy, rolling Critic value trajectory with event ticks, 384-D GRU hidden state matrix with norm/drift readouts, and active masked entity attention slots.
+- Sound effects and the adaptive espionage score are synthesised with WebAudio at runtime; the site ships no audio files.
+- Keyboard controls stay active during play without requiring repeated canvas clicks: `WASD` or arrows to move, `Shift` to dash, `Space` or `E` to pulse, `Tab` for the Full Facility Blueprint Map, `T` to switch controllers, `G` for AI Ghost, `I` for Inspector, `V` / `O` for AI-only 24-ray LiDAR and strict Agent Sight, `X` for watch speed, `R` to restart, `M` to mute, `F` for fullscreen, and `Esc`/`P` to pause. Touch screens receive an on-screen thumbstick and Dash/Pulse controls.
+- Settings and personal bests stay in `localStorage` with an in-memory fallback when storage is unavailable.
+- Results show duration, data secured, detections, max trace, damage, pulses, and a facility route replay. Complete successful human runs on `v1 Benchmark` receive a direct comparison against the recorded AI reference; Tactical Play runs compare against the live AI Ghost on the identical tactical layout when enabled; mixed runs are excluded.
 
 ### Links and embedding
 
@@ -85,9 +87,9 @@ node --test web/arcade/tests/*.test.js
 .\.venv\Scripts\python.exe scripts\export_web_parity.py   # refresh the fixtures after a rules change
 ```
 
-The build needs only Node. It writes content-hashed `app.*.js`, `style.*.css`, `worker.*.js` and `policy.*.bin` files, the Pixelify Sans font and its license, project notices, icons generated from source, the social preview image from `web/arcade/public/og.png`, and `build-report.json` with byte counts. `vercel.json` runs this build, serves hashed assets as immutable, revalidates the HTML, and sends a Content Security Policy that allows only same-origin scripts, workers and requests.
+The build needs only Node. It writes content-hashed `app.*.js`, `style.*.css`, `worker.*.js`, `policy.*.bin`, and `atlases/*.png` files, self-hosted Manrope and JetBrains Mono fonts with OFL licenses, project notices, icons generated from source, the social preview image from `web/arcade/public/og.png`, and `build-report.json` with byte counts. `vercel.json` runs this build, serves hashed assets, fonts, and atlases as immutable, revalidates the HTML, and sends a Content Security Policy that allows only same-origin scripts, workers and requests.
 
-`?debug=1` runs inference in the page and exposes `ghostline.debugStep(seconds)` for deterministic screenshots. The social preview comes from `ghostline.poster()`, which composes a real frame of the Ember Foundry run.
+`?debug=1` runs inference in the page and exposes `ghostline.debugStep(seconds)` for deterministic captures. The static `1200×630` social preview card ships from `web/arcade/public/og.png`.
 
 ## Classic Pygbag build
 

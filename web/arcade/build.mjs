@@ -1,18 +1,18 @@
-// Build the static arcade into .web-build/arcade with no dependencies.
+// Build the static Ghostline Studio into .web-build/arcade with zero npm deps.
 //
 //   node web/arcade/build.mjs            production build
 //   node web/arcade/build.mjs --serve    build, then serve on http://localhost:8080
 //
-// Modules are bundled by a small ES-module linker (each module becomes a
-// closure returning its exports), assets are content-hashed for immutable
-// caching, and the released ONNX policy is repacked into a flat float32 blob
-// without changing a single weight.
+// Links ES modules cleanly, content-hashes JS/CSS/worker/atlases/policy for
+// immutable Vercel edge caching, ships self-hosted Manrope + JetBrains Mono
+// fonts with OFL licenses, and repacks the released FP32 ONNX policy unchanged.
 
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { packPolicy } from './tools/onnx.mjs';
 import { encodePng, renderIcon } from './tools/png.mjs';
@@ -29,12 +29,17 @@ const hash = (data) => createHash('sha256').update(data).digest('hex');
 const IMPORT = /^import\s*\{([^}]*)\}\s*from\s*'([^']+)';?\s*$/gm;
 const EXPORT_DECL = /^export\s+(async\s+function|function\*?|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;
 
-function link(entry) {
+function link(entry, { stubs = new Map() } = {}) {
   const modules = new Map();
   const order = [];
   const visit = (file, stack = []) => {
     if (modules.has(file)) return;
     if (stack.includes(file)) throw new Error(`circular import: ${[...stack, file].map((f) => relative(HERE, f)).join(' -> ')}`);
+    if (stubs.has(file)) {
+      modules.set(file, { stub: stubs.get(file), imports: [], exports: [], id: `m${modules.size}` });
+      order.push(file);
+      return;
+    }
     const source = readFileSync(file, 'utf8');
     const imports = [];
     for (const match of source.matchAll(IMPORT)) {
@@ -51,7 +56,9 @@ function link(entry) {
   };
   visit(entry);
   const chunks = order.map((file) => {
-    const { source, imports, exports, id } = modules.get(file);
+    const mod = modules.get(file);
+    if (mod.stub) return `const ${mod.id} = ${mod.stub};`;
+    const { source, imports, exports, id } = mod;
     const header = imports
       .filter((dependency) => dependency.names.length)
       .map((dependency) => `const { ${dependency.names.join(', ')} } = ${modules.get(dependency.file).id};`)
@@ -62,14 +69,102 @@ function link(entry) {
   return `(() => {\n'use strict';\n${chunks.join('\n')}\n})();\n`;
 }
 
-// Conservative size reduction: drop comment-only lines and indentation.
-// Sources keep template literals on one line so no string content is touched.
+// Safe, zero-dependency JS compactor: preserves all strings, template literals,
+// regexes, and newlines (ASI-safe) while stripping comments and collapsing spaces.
 function compact(code) {
-  return code
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('//'))
-    .join('\n');
+  let out = '';
+  let i = 0;
+  const n = code.length;
+  let state = 'code'; // code | single | double | template | line | block
+  let tmplDepth = [];
+  let prev = '';
+  while (i < n) {
+    const c = code[i];
+    const next = code[i + 1];
+    if (state === 'line') {
+      if (c === '\n') { state = 'code'; if (out.length && out[out.length - 1] !== '\n') out += '\n'; prev = '\n'; }
+      i += 1;
+      continue;
+    }
+    if (state === 'block') {
+      if (c === '*' && next === '/') { state = 'code'; i += 2; continue; }
+      i += 1;
+      continue;
+    }
+    if (state === 'single' || state === 'double') {
+      out += c;
+      if (c === '\\' && i + 1 < n) { out += next; i += 2; continue; }
+      if ((state === 'single' && c === "'") || (state === 'double' && c === '"')) state = 'code';
+      prev = c;
+      i += 1;
+      continue;
+    }
+    if (state === 'template') {
+      out += c;
+      if (c === '\\' && i + 1 < n) { out += next; i += 2; continue; }
+      if (c === '`') { state = 'code'; i += 1; prev = c; continue; }
+      if (c === '$' && next === '{') { out += '{'; tmplDepth.push(1); state = 'code'; i += 2; prev = '{'; continue; }
+      prev = c;
+      i += 1;
+      continue;
+    }
+    // state === 'code'
+    if (c === '/' && next === '/') { state = 'line'; i += 2; continue; }
+    if (c === '/' && next === '*') { state = 'block'; i += 2; continue; }
+    if (c === "'") { state = 'single'; out += c; prev = c; i += 1; continue; }
+    if (c === '"') { state = 'double'; out += c; prev = c; i += 1; continue; }
+    if (c === '`') { state = 'template'; out += c; prev = c; i += 1; continue; }
+    if (c === '{' && tmplDepth.length) tmplDepth[tmplDepth.length - 1] += 1;
+    if (c === '}' && tmplDepth.length) {
+      tmplDepth[tmplDepth.length - 1] -= 1;
+      if (tmplDepth[tmplDepth.length - 1] === 0) {
+        tmplDepth.pop();
+        out += c;
+        state = 'template';
+        prev = c;
+        i += 1;
+        continue;
+      }
+    }
+    if (c === '\r') { i += 1; continue; }
+    if (c === '\n') {
+      if (out.length && out[out.length - 1] !== '\n') out += '\n';
+      prev = '\n';
+      i += 1;
+      continue;
+    }
+    if (c === ' ' || c === '\t') {
+      while (i + 1 < n && (code[i + 1] === ' ' || code[i + 1] === '\t')) i += 1;
+      const ahead = code[i + 1] || '';
+      const needSpace = (/[\w$)]/.test(prev) && /[\w$(]/.test(ahead))
+        || (prev === '+' && ahead === '+')
+        || (prev === '-' && ahead === '-')
+        || (prev === '/' && (ahead === '/' || ahead === '*'))
+        || (prev === '*' && ahead === '/')
+        || (/[\w$]/.test(prev) && (ahead === '/' || ahead === '`' || ahead === "'" || ahead === '"'))
+        || ((prev === "'" || prev === '"' || prev === '`' || prev === ']') && /[\w$]/.test(ahead));
+      const drop = prev === '\n' || ahead === '\n' || ahead === ''
+        || '({[;,?:=<>!&|*%^'.includes(prev) || ')}];,?:=<>!&|*%^'.includes(ahead)
+        || (prev === '+' && ahead !== '+') || (ahead === '+' && prev !== '+')
+        || (prev === '-' && ahead !== '-') || (ahead === '-' && prev !== '-');
+      if (!drop || needSpace) { out += ' '; prev = ' '; }
+      i += 1;
+      continue;
+    }
+    out += c;
+    prev = c;
+    i += 1;
+  }
+  return out.trim().replace(/;\n/g, ';').replace(/\{\n/g, '{');
+}
+
+function compactCss(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{}:;,>~])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .trim();
 }
 
 // ----------------------------------------------------------------- server
@@ -81,7 +176,6 @@ function serve(root, port) {
   };
   createServer((request, response) => {
     let path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-    // Local QA only: the page can POST a PNG of its canvas for inspection.
     if (request.method === 'POST' && path === '/__shot') {
       const name = (new URL(request.url, 'http://localhost').searchParams.get('name') || 'shot').replace(/[^a-z0-9_-]/gi, '');
       const chunks = [];
@@ -121,7 +215,36 @@ function build() {
   writeFileSync(join(OUT, weightsName), weights);
   const onnxDigest = hash(readFileSync(MODEL));
 
-  const workerCode = compact(link(join(HERE, 'src', 'game', 'worker.js')));
+  // Content-hashed cleaned sprite atlases
+  mkdirSync(join(OUT, 'atlases'), { recursive: true });
+  const atlasSpecs = [
+    ['env', join(REPO, 'assets', 'visual', 'ghostline-environment-atlas-v1.png')],
+    ['chars', join(REPO, 'assets', 'visual', 'ghostline-character-security-atlas-v1.png')],
+    ['diag', join(REPO, 'assets', 'visual', 'ghostline-diagonal-locomotion-v2.png')],
+  ];
+  const atlases = {};
+  let atlasBytes = 0;
+  for (const [key, srcPath] of atlasSpecs) {
+    const bytes = readFileSync(srcPath);
+    const outName = `atlases/${key}.${hash(bytes).slice(0, 12)}.png`;
+    writeFileSync(join(OUT, outName), bytes);
+    atlases[key] = outName;
+    atlasBytes += bytes.length;
+  }
+
+  const manifestJson = JSON.stringify(manifest);
+  const manifestName = `policy-manifest.${hash(manifestJson).slice(0, 12)}.json`;
+  writeFileSync(join(OUT, manifestName), manifestJson);
+
+  // Lazy in-page PolicyNetwork runtime (fetched only if Web Worker is unavailable or ?debug=1)
+  const policyFile = join(HERE, 'src', 'core', 'policy.js');
+  const policyRuntimeCode = compact(`${link(policyFile).replace(/\}\)\(\);\s*$/, 'globalThis.GHOSTLINE_POLICY_NETWORK=m0.PolicyNetwork;})();')}`);
+  new Script(policyRuntimeCode, { filename: 'policy-runtime.js' });
+  const policyRuntimeName = `policy-runtime.${hash(policyRuntimeCode).slice(0, 12)}.js`;
+  writeFileSync(join(OUT, policyRuntimeName), policyRuntimeCode);
+
+  const workerCode = compact(`globalThis.GHOSTLINE_WORKER_MANIFEST=${manifestJson};\n${link(join(HERE, 'src', 'game', 'worker.js'))}`);
+  new Script(workerCode, { filename: 'worker.js' });
   const workerName = `worker.${hash(workerCode).slice(0, 12)}.js`;
   writeFileSync(join(OUT, workerName), workerCode);
 
@@ -129,18 +252,37 @@ function build() {
     weights: weightsName,
     weightsBytes: weights.length,
     worker: workerName,
+    manifestUrl: manifestName,
+    policyRuntime: policyRuntimeName,
+    atlases,
     onnxSha256: onnxDigest,
-    manifest: { ...manifest },
+    manifest: { parameters: manifest.parameters, fingerprint: manifest.fingerprint },
   };
-  const appCode = compact(`globalThis.GHOSTLINE_RELEASE = ${JSON.stringify(release)};\n${link(join(HERE, 'src', 'game', 'main.js'))}`);
+  const appStubs = new Map([
+    [policyFile, '({PolicyNetwork:function(...a){return new globalThis.GHOSTLINE_POLICY_NETWORK(...a);}})'],
+  ]);
+  const appCode = compact(`globalThis.GHOSTLINE_RELEASE = ${JSON.stringify(release)};\n${link(join(HERE, 'src', 'game', 'main.js'), { stubs: appStubs })}`);
+  new Script(appCode, { filename: 'app.js' });
   const appName = `app.${hash(appCode).slice(0, 12)}.js`;
   writeFileSync(join(OUT, appName), appCode);
 
-  const css = readFileSync(join(HERE, 'style.css'));
+  const css = Buffer.from(compactCss(readFileSync(join(HERE, 'style.css'), 'utf8')));
   const cssName = `style.${hash(css).slice(0, 12)}.css`;
   writeFileSync(join(OUT, cssName), css);
+
+  // Self-hosted Manrope + JetBrains Mono variable fonts & OFL notices
   mkdirSync(join(OUT, 'fonts'), { recursive: true });
-  for (const fontFile of ['pixelify-sans.woff2', 'OFL.txt']) copyFileSync(join(HERE, 'public', 'fonts', fontFile), join(OUT, 'fonts', fontFile));
+  const fontFiles = [
+    'manrope-latin-wght-normal.woff2',
+    'manrope-OFL-1.1.txt',
+    'jetbrains-mono-latin-wght-normal.woff2',
+    'jetbrains-mono-OFL-1.1.txt',
+  ];
+  for (const fontFile of fontFiles) {
+    copyFileSync(join(REPO, 'web', 'static', fontFile), join(OUT, 'fonts', fontFile));
+  }
+  const fontBytes = statSync(join(OUT, 'fonts', 'manrope-latin-wght-normal.woff2')).size
+    + statSync(join(OUT, 'fonts', 'jetbrains-mono-latin-wght-normal.woff2')).size;
 
   for (const size of [32, 180, 192, 512]) {
     writeFileSync(join(OUT, size === 32 ? 'favicon.png' : `icon-${size}.png`), encodePng(renderIcon(size)));
@@ -154,12 +296,12 @@ function build() {
   writeFileSync(join(OUT, 'manifest.webmanifest'), JSON.stringify({
     name: 'Ghostline',
     short_name: 'Ghostline',
-    description: 'A pixel-art stealth heist where a trained neural network plays by the same rules as you.',
+    description: 'Stealth infiltration played by a 1.45M-parameter recurrent neural network on deterministic player-equivalent rules.',
     start_url: '/',
     display: 'fullscreen',
     orientation: 'any',
-    background_color: '#07070d',
-    theme_color: '#07070d',
+    background_color: '#090B0E',
+    theme_color: '#090B0E',
     icons: [
       { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
       { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
@@ -178,16 +320,17 @@ function build() {
     html: { bytes: html.length, gzip: gzipSync(html).length },
     weights: { file: weightsName, bytes: weights.length, parameters: manifest.parameters },
     css: { file: cssName, bytes: css.length, gzip: gzipSync(css).length },
-    font: { bytes: statSync(join(OUT, 'fonts', 'pixelify-sans.woff2')).size },
+    font: { bytes: fontBytes },
+    atlases: { files: atlases, bytes: atlasBytes },
     onnxSha256: onnxDigest,
     fingerprint: manifest.fingerprint,
   };
   report.firstLoadGzip = report.app.gzip + report.html.gzip + report.css.gzip + report.font.bytes;
-  if (report.firstLoadGzip > 150 * 1024) throw new Error('initial interface exceeds 150 KiB');
+  if (report.firstLoadGzip > 150 * 1024) throw new Error(`initial interface exceeds 150 KiB (${report.firstLoadGzip} B)`);
   writeFileSync(join(OUT, 'build-report.json'), JSON.stringify(report, null, 2));
-  console.log(`arcade built in ${relative(REPO, OUT)}`);
+  console.log(`studio built in ${relative(REPO, OUT)}`);
   console.log(`  html ${report.html.bytes} B, app ${report.app.bytes} B (${report.app.gzip} B gzip), worker ${report.worker.gzip} B gzip`);
-  console.log(`  first load ~${(report.firstLoadGzip / 1024).toFixed(1)} KiB gzip; policy ${(weights.length / 1048576).toFixed(2)} MiB lazy`);
+  console.log(`  first load ~${(report.firstLoadGzip / 1024).toFixed(1)} KiB gzip; atlases ${(atlasBytes / 1048576).toFixed(2)} MiB async; policy ${(weights.length / 1048576).toFixed(2)} MiB lazy`);
   return report;
 }
 

@@ -1,22 +1,26 @@
-// One mission: the simulation, whoever is driving it, and what happened.
+// One mission: the deterministic simulation, whoever is driving it, smooth
+// presentation interpolation snapshots, and read-only neural telemetry logs.
 //
-// Agent decisions follow the evaluated environment exactly: the observation
-// is taken at each 6-tick boundary, masked actions keep only their movement,
-// and simulation time waits at the boundary until the decision exists.
+// Agent decisions follow the evaluated GhostlineEnv-v1 contract bit-for-bit:
+// observations are taken at each 6-tick boundary, masked actions keep only
+// their movement, and simulation time waits until the decision arrives.
 
 import { POLICY_REPEAT, SIM_HZ } from '../core/config.js';
 import { Simulation, decodeAction, missionScore } from '../core/simulation.js';
 import { ObservationEncoder, createObservation } from '../core/observation.js';
+import { beforeTacticalTick, generateTacticalLevel, stepTacticalSecurity } from './tactical.js';
 
 const DT = 1 / SIM_HZ;
 const IDLE = { move: 0, dash: false, pulse: false };
 
 export class Session {
-  constructor({ seed, tier, controller, agent, mapId = null }) {
+  constructor({ seed, tier, controller, agent, mapId = null, tactical = false }) {
     this.seed = seed;
     this.tier = tier;
     this.mapId = mapId;
+    this.tactical = Boolean(tactical);
     this.sim = new Simulation(seed, tier);
+    if (this.tactical) this.sim.reset(seed, tier, generateTacticalLevel(seed, tier));
     this.agent = agent;
     this.encoder = new ObservationEncoder(this.sim);
     this.encoder.reset();
@@ -43,6 +47,21 @@ export class Session {
     this.startedAt = performance.now();
     this.generation = 0;
     this.disposed = false;
+
+    // Smooth sub-tick interpolation snapshots (presentation only)
+    this.prevPlayer = [this.sim.player[0], this.sim.player[1]];
+    this.prevGuards = this.sim.level.guards.map((g) => [g.position[0], g.position[1]]);
+    this.prevDrones = [];
+
+    // Smooth ML Inspector telemetry history (read-only derived measurements)
+    this.valueHistory = [];
+    this.latencyHistory = [];
+    this.entropy = 0;
+    this.hiddenNorm = 0;
+    this.hiddenDrift = 0;
+    this.prevHidden = null;
+    this.pendingValueEvent = null;
+
     if (controller === 'agent') this.agent.reset();
   }
 
@@ -56,6 +75,12 @@ export class Session {
 
   get waitingForAgent() {
     return this.controller === 'agent' && !this.done && (this.agent.state !== 'ready' || this.requesting);
+  }
+
+  get interpAlpha() {
+    if (this.paused || this.done || this.waitingForAgent) return 1;
+    const raw = this.accumulator / DT;
+    return raw < 0 ? 0 : raw > 1 ? 1 : raw;
   }
 
   setController(controller) {
@@ -72,6 +97,7 @@ export class Session {
       this.agentTick = 0;
       this.decided = false;
       this.requesting = false;
+      this.prevHidden = null;
     }
   }
 
@@ -80,6 +106,17 @@ export class Session {
     this.paused = true;
     this.generation += 1;
     this.listeners.length = 0;
+  }
+
+  snapshotPositions() {
+    this.prevPlayer[0] = this.sim.player[0];
+    this.prevPlayer[1] = this.sim.player[1];
+    const guards = this.sim.level.guards;
+    for (let i = 0; i < guards.length; i++) {
+      this.prevGuards[i][0] = guards[i].position[0];
+      this.prevGuards[i][1] = guards[i].position[1];
+    }
+    this.prevDrones = this.sim.drones.map((d) => [d.position[0], d.position[1]]);
   }
 
   update(frameSeconds, humanAction) {
@@ -102,7 +139,10 @@ export class Session {
       } else {
         action = this.humanAction;
       }
+      this.snapshotPositions();
+      if (this.tactical) beforeTacticalTick(this.sim);
       this.sim.advance(action, 1);
+      if (this.tactical) stepTacticalSecurity(this.sim, DT);
       this.accumulator -= DT;
       if (this.controller === 'agent') {
         this.agentTick += 1;
@@ -117,8 +157,15 @@ export class Session {
     this.requesting = true;
     const observation = this.encoder.observe(this.observation);
     this.lastObservation = {
-      ego: observation.ego.slice(), objective: observation.objective.slice(), local_grid: observation.local_grid.slice(),
-      rays: observation.rays.slice(), targets: observation.targets.slice(), entities: observation.entities.slice(),
+      ego: observation.ego.slice(),
+      objective: observation.objective.slice(),
+      local_grid: observation.local_grid.slice(),
+      rays: observation.rays.slice(),
+      targets: observation.targets.slice(),
+      target_mask: observation.target_mask.slice(),
+      entities: observation.entities.slice(),
+      entity_mask: observation.entity_mask.slice(),
+      action_mask: observation.action_mask.slice(),
     };
     const immediate = this.agent.decideSync(observation);
     if (immediate) {
@@ -139,13 +186,48 @@ export class Session {
   accept(result) {
     this.requesting = false;
     this.action = result.action;
-    // The mask is checked once, at the decision boundary, exactly like
-    // GhostlineEnv.step; the decoded action then holds for all six ticks.
     this.decoded = ObservationEncoder.sanitize(this.sim, result.action);
     this.brain = result;
     this.decided = true;
     this.decisions += 1;
     this.actionCounts[result.action] += 1;
+
+    // Derived live ML telemetry for the Neural Policy Inspector
+    if (typeof result.value === 'number') {
+      this.valueHistory.push({ v: result.value, event: this.pendingValueEvent });
+      this.pendingValueEvent = null;
+      if (this.valueHistory.length > 84) this.valueHistory.shift();
+    }
+    if (typeof result.ms === 'number') {
+      this.latencyHistory.push(result.ms);
+      if (this.latencyHistory.length > 36) this.latencyHistory.shift();
+    }
+    if (result.probabilities) {
+      let h = 0;
+      const probs = result.probabilities;
+      for (let i = 0; i < probs.length; i++) {
+        const p = probs[i];
+        if (p > 1e-7) h -= p * Math.log(p);
+      }
+      this.entropy = h;
+    }
+    if (result.hidden) {
+      const hidden = result.hidden;
+      let normSq = 0;
+      let driftSq = 0;
+      const prev = this.prevHidden;
+      for (let i = 0; i < hidden.length; i++) {
+        const v = hidden[i];
+        normSq += v * v;
+        if (prev) {
+          const d = v - prev[i];
+          driftSq += d * d;
+        }
+      }
+      this.hiddenNorm = Math.sqrt(normSq);
+      this.hiddenDrift = prev ? Math.sqrt(driftSq) : 0;
+      this.prevHidden = hidden.slice();
+    }
   }
 
   afterTick() {
@@ -154,9 +236,10 @@ export class Session {
     for (const event of events) {
       if (event.kind === 'detected' || event.kind === 'damage' || event.kind === 'pulse' || event.kind === 'hack_complete') {
         this.markers.push({ kind: event.kind, x: event.x, y: event.y, tick: sim.elapsedTicks });
+        this.pendingValueEvent = event.kind;
       }
     }
-    if (sim.elapsedTicks % 15 === 0) this.path.push([sim.player[0], sim.player[1]]);
+    if (sim.elapsedTicks % 10 === 0) this.path.push([sim.player[0], sim.player[1]]);
     if (sim.elapsedTicks % 30 === 0) this.traceCurve.push(sim.trace);
     for (const listener of this.listeners) listener(events, this);
     if (this.done && !this.result) this.finish();
@@ -172,6 +255,7 @@ export class Session {
       score: missionScore(sim),
       decisions: this.decisions,
       mapId: this.mapId,
+      tactical: this.tactical,
     };
   }
 

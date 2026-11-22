@@ -1,10 +1,20 @@
-// Per-visitor conveniences in localStorage: settings and personal bests.
-// Every access is guarded; the game works identically when storage is denied.
+// Per-visitor preferences and personal bests in localStorage.
+// Every access is guarded so embeds and private browsing work cleanly.
 
-const KEY = 'ghostline.arcade.v1';
+const KEY = 'ghostline.studio.v2';
 
 const DEFAULTS = {
-  settings: { sound: true, sfx: 0.7, music: 0.3, crt: false, shake: true, reducedMotion: false, vision: false, brain: false },
+  settings: {
+    sound: true,
+    sfx: 0.65,
+    music: 0.25,
+    shake: true,
+    reducedMotion: false,
+    vision: true,
+    agentSightOnly: false,
+    ghost: false,
+    crt: false,
+  },
   best: {},
   runs: 0,
   guidanceSeen: false,
@@ -55,7 +65,6 @@ export class Store {
     return this.data.best[mapKey] || null;
   }
 
-  // Keeps the fastest successful human run per contract.
   recordHuman(mapKey, result) {
     if (!result.success) return false;
     const previous = this.data.best[mapKey];
@@ -70,7 +79,7 @@ export class Store {
     try {
       localStorage.setItem(KEY, JSON.stringify(this.data));
     } catch (error) {
-      // Storage can be unavailable in private windows or embeds.
+      // Storage may be unavailable in restricted contexts.
     }
   }
 }

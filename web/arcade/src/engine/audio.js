@@ -1,5 +1,6 @@
-// Chiptune audio synthesised with WebAudio: every sound effect and the
-// adaptive score are generated at runtime, so the game ships no audio files.
+// Restrained tactile espionage soundscape synthesised via WebAudio:
+// warm low-passed analog bass pulses, crisp telemetry clicks, damped footsteps,
+// and resonant EMP drops — zero shrill 8-bit square beeps, zero audio files.
 
 const NOTE = (midi) => 440 * 2 ** ((midi - 69) / 12);
 
@@ -9,23 +10,20 @@ const MODES = {
   phrygian: [0, 1, 3, 5, 7, 8, 10],
 };
 
-// Chord roots as scale degrees; a dark heist loop in any mode.
 const PROGRESSION = [0, 5, 2, 6];
 
 export class AudioEngine {
   constructor() {
     this.context = null;
     this.enabled = true;
-    this.sfxVolume = 0.8;
-    this.musicVolume = 0.55;
+    this.sfxVolume = 0.65;
+    this.musicVolume = 0.25;
     this.music = null;
     this.intensity = 0;
     this.targetIntensity = 0;
     this.lastPlayed = new Map();
-    this.stepTimer = 0;
   }
 
-  // Must be called from a user gesture.
   unlock() {
     if (this.context) {
       if (this.context.state === 'suspended') this.context.resume();
@@ -38,17 +36,21 @@ export class AudioEngine {
     this.master = ctx.createGain();
     this.master.gain.value = this.enabled ? 1 : 0;
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -14;
+    compressor.threshold.value = -16;
     compressor.ratio.value = 4;
     this.master.connect(compressor).connect(ctx.destination);
+
     this.sfx = ctx.createGain();
-    this.sfx.gain.value = this.sfxVolume * 0.5;
+    this.sfx.gain.value = this.sfxVolume * 0.45;
     this.sfx.connect(this.master);
+
     this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = this.musicVolume * 0.32;
-    this.musicBus.connect(this.master);
-    this.waves = {};
-    for (const duty of [0.125, 0.25, 0.5]) this.waves[duty] = this.pulseWave(duty);
+    this.musicBus.gain.value = this.musicVolume * 0.28;
+    this.musicFilter = ctx.createBiquadFilter();
+    this.musicFilter.type = 'lowpass';
+    this.musicFilter.frequency.value = 950;
+    this.musicBus.connect(this.musicFilter).connect(this.master);
+
     const length = ctx.sampleRate;
     this.noise = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = this.noise.getChannelData(0);
@@ -56,61 +58,42 @@ export class AudioEngine {
     if (this.pendingMusic) this.playMusic(this.pendingMusic);
   }
 
-  pulseWave(duty) {
-    const n = 64;
-    const real = new Float32Array(n);
-    const imag = new Float32Array(n);
-    for (let k = 1; k < n; k++) {
-      real[k] = (2 / (k * Math.PI)) * Math.sin(2 * k * Math.PI * duty) * 0.5;
-      imag[k] = (2 / (k * Math.PI)) * (1 - Math.cos(2 * k * Math.PI * duty)) * 0.5;
-    }
-    return this.context.createPeriodicWave(real, imag);
-  }
-
   setEnabled(enabled) {
     this.enabled = enabled;
-    if (this.master) this.master.gain.setTargetAtTime(enabled ? 1 : 0, this.context.currentTime, 0.02);
+    if (this.master) this.master.gain.setTargetAtTime(enabled ? 1 : 0, this.context.currentTime, 0.03);
   }
 
   setVolumes(sfx, music) {
     this.sfxVolume = sfx;
     this.musicVolume = music;
-    if (this.sfx) this.sfx.gain.setTargetAtTime(sfx * 0.5, this.context.currentTime, 0.05);
-    if (this.musicBus) this.musicBus.gain.setTargetAtTime(music * 0.32, this.context.currentTime, 0.05);
+    if (this.sfx) this.sfx.gain.setTargetAtTime(sfx * 0.45, this.context.currentTime, 0.05);
+    if (this.musicBus) this.musicBus.gain.setTargetAtTime(music * 0.28, this.context.currentTime, 0.05);
   }
 
   get ready() {
     return Boolean(this.context) && this.context.state === 'running';
   }
 
-  // ---------------------------------------------------------- primitives
-  tone({ type = 'square', duty = 0.5, freq = 440, to = null, time = 0, duration = 0.1, volume = 0.3, attack = 0.004, bus = null, vibrato = 0 }) {
+  tone({ type = 'sine', freq = 440, to = null, time = 0, duration = 0.12, volume = 0.22, attack = 0.008, cutoff = 2400, bus = null }) {
     const ctx = this.context;
     const start = ctx.currentTime + time;
     const osc = ctx.createOscillator();
-    if (type === 'square') osc.setPeriodicWave(this.waves[duty] || this.waves[0.5]);
-    else osc.type = type;
+    osc.type = type;
     osc.frequency.setValueAtTime(freq, start);
-    if (to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), start + duration);
+    if (to) osc.frequency.exponentialRampToValueAtTime(Math.max(24, to), start + duration);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff, start);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(volume, start + attack);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    if (vibrato) {
-      const lfo = ctx.createOscillator();
-      const depth = ctx.createGain();
-      lfo.frequency.value = 7;
-      depth.gain.value = vibrato;
-      lfo.connect(depth).connect(osc.frequency);
-      lfo.start(start);
-      lfo.stop(start + duration + 0.05);
-    }
-    osc.connect(gain).connect(bus || this.sfx);
+    osc.connect(filter).connect(gain).connect(bus || this.sfx);
     osc.start(start);
-    osc.stop(start + duration + 0.05);
+    osc.stop(start + duration + 0.04);
   }
 
-  noiseBurst({ time = 0, duration = 0.1, volume = 0.3, filter = 'highpass', freq = 2000, to = null, q = 1, bus = null }) {
+  noiseBurst({ time = 0, duration = 0.08, volume = 0.2, filter = 'bandpass', freq = 1400, to = null, q = 1.6, bus = null }) {
     const ctx = this.context;
     const start = ctx.currentTime + time;
     const source = ctx.createBufferSource();
@@ -119,32 +102,26 @@ export class AudioEngine {
     const biquad = ctx.createBiquadFilter();
     biquad.type = filter;
     biquad.frequency.setValueAtTime(freq, start);
-    if (to) biquad.frequency.exponentialRampToValueAtTime(to, start + duration);
+    if (to) biquad.frequency.exponentialRampToValueAtTime(Math.max(60, to), start + duration);
     biquad.Q.value = q;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume, start);
+    gain.gain.setValueAtTime(Math.max(0.0002, volume), start);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     source.connect(biquad).connect(gain).connect(bus || this.sfx);
     source.start(start, Math.random() * 0.5);
-    source.stop(start + duration + 0.05);
+    source.stop(start + duration + 0.04);
   }
 
-  // ---------------------------------------------------------------- sfx
   play(name, value = 0) {
     if (!this.ready || !this.enabled) return;
     const now = performance.now();
-    const gap = { step: 90, hack_tick: 60, ui_move: 40, dash: 120 }[name] || 30;
+    const gap = { step: 110, hack_tick: 75, ui_move: 45, dash: 140 }[name] || 35;
     if (now - (this.lastPlayed.get(name) || 0) < gap) return;
     this.lastPlayed.set(name, now);
-    const fn = this.sounds[name];
+    const fn = SOUNDS[name];
     if (fn) fn.call(this, value);
   }
 
-  get sounds() {
-    return SOUNDS;
-  }
-
-  // ----------------------------------------------------------- music
   playMusic(theme) {
     if (!this.context) {
       this.pendingMusic = theme;
@@ -152,8 +129,7 @@ export class AudioEngine {
     }
     if (this.music && this.music.theme === theme) return;
     this.stopMusic();
-    const tempo = theme.tempo;
-    this.music = { theme, step: 0, nextTime: this.context.currentTime + 0.1, secondsPerStep: 60 / tempo / 4 };
+    this.music = { theme, step: 0, nextTime: this.context.currentTime + 0.12, secondsPerStep: 60 / theme.tempo / 4 };
     this.musicTimer = setInterval(() => this.schedule(), 25);
   }
 
@@ -170,11 +146,14 @@ export class AudioEngine {
   schedule() {
     const music = this.music;
     if (!music || !this.context) return;
-    this.intensity += (this.targetIntensity - this.intensity) * 0.1;
+    this.intensity += (this.targetIntensity - this.intensity) * 0.08;
+    if (this.musicFilter) {
+      this.musicFilter.frequency.setTargetAtTime(680 + this.intensity * 1100, this.context.currentTime, 0.12);
+    }
     while (music.nextTime < this.context.currentTime + 0.12) {
       this.musicStep(music, music.step, music.nextTime - this.context.currentTime);
       music.step += 1;
-      music.nextTime += music.secondsPerStep * (this.intensity > 1.5 ? 0.86 : 1);
+      music.nextTime += music.secondsPerStep;
     }
   }
 
@@ -185,109 +164,90 @@ export class AudioEngine {
     const bar = Math.floor(step / 16) % PROGRESSION.length;
     const beat = step % 16;
     const degree = PROGRESSION[bar];
-    const chordRoot = root + scale[degree % 7] + (degree >= 7 ? 12 : 0);
+    const chordRoot = root + scale[degree % 7];
     const chord = [0, 2, 4].map((offset) => {
-      const index = degree + offset;
-      return root + scale[index % 7] + 12 * Math.floor(index / 7);
+      const idx = degree + offset;
+      return root + scale[idx % 7] + 12 * Math.floor(idx / 7);
     });
     const bus = this.musicBus;
     const intensity = this.intensity;
-    // Bass: pulsing eighths with an octave hop.
-    if (beat % 2 === 0) {
-      const note = chordRoot - 12 + (beat % 8 === 6 ? 12 : 0);
-      this.tone({ type: 'triangle', freq: NOTE(note), time, duration: music.secondsPerStep * 1.8, volume: 0.42, bus });
+
+    // Warm analog sub-pulse
+    if (beat % 4 === 0) {
+      this.tone({ type: 'triangle', freq: NOTE(chordRoot - 12), time, duration: music.secondsPerStep * 3.2, volume: 0.34, cutoff: 420, bus });
     }
-    // Arpeggio: 12.5% pulse, climbing the chord.
-    const arpNote = chord[beat % 3] + 12 + (beat >= 8 && intensity > 0.5 ? 12 : 0);
-    if (beat % (intensity > 0.8 ? 1 : 2) === 0) {
-      this.tone({ type: 'square', duty: 0.125, freq: NOTE(arpNote), time, duration: music.secondsPerStep * 0.9, volume: 0.07 + intensity * 0.02, bus });
+    // Restrained muted arpeggio
+    if (beat % 2 === 0 && (beat % 4 === 2 || intensity > 0.35)) {
+      const note = chord[(beat / 2) % 3] + 12;
+      this.tone({ type: 'triangle', freq: NOTE(note), time, duration: music.secondsPerStep * 1.4, volume: 0.07 + intensity * 0.04, cutoff: 1400, bus });
     }
-    // Drums arrive with pressure.
-    if (intensity > 0.35) {
-      if (beat % 4 === 0) this.tone({ type: 'sine', freq: 120, to: 40, time, duration: 0.14, volume: 0.5, bus });
-      if (beat % 2 === 1) this.noiseBurst({ time, duration: 0.03, volume: 0.07, freq: 8000, bus });
-    } else if (beat === 0 || beat === 10) {
-      this.tone({ type: 'sine', freq: 90, to: 40, time, duration: 0.2, volume: 0.3, bus });
+    // Tactile percussion under trace pressure
+    if (intensity > 0.25 && beat % 4 === 0) {
+      this.tone({ type: 'sine', freq: 96, to: 38, time, duration: 0.15, volume: 0.38, cutoff: 300, bus });
     }
-    if (intensity > 0.9 && (beat === 4 || beat === 12)) this.noiseBurst({ time, duration: 0.09, volume: 0.18, filter: 'bandpass', freq: 1800, bus });
-    // Lead line under chase.
-    if (intensity > 1.3 && beat % 4 === 0) {
-      const lead = chord[(bar + beat / 4) % 3] + 24;
-      this.tone({ type: 'square', duty: 0.25, freq: NOTE(lead), time, duration: music.secondsPerStep * 3, volume: 0.06, bus, vibrato: 4 });
+    if (intensity > 0.45 && beat % 2 === 1) {
+      this.noiseBurst({ time, duration: 0.022, volume: 0.045 * Math.min(1.5, intensity), filter: 'highpass', freq: 5800, bus });
+    }
+    if (intensity > 0.85 && (beat === 4 || beat === 12)) {
+      this.noiseBurst({ time, duration: 0.06, volume: 0.10, filter: 'bandpass', freq: 1600, q: 2.2, bus });
     }
   }
 }
 
 const SOUNDS = {
-  ui_move() {
-    this.tone({ freq: 880, duration: 0.04, volume: 0.12, duty: 0.25 });
-  },
   ui_select() {
-    this.tone({ freq: 660, duration: 0.05, volume: 0.16, duty: 0.25 });
-    this.tone({ freq: 990, time: 0.05, duration: 0.08, volume: 0.16, duty: 0.25 });
+    this.tone({ type: 'triangle', freq: 520, to: 680, duration: 0.055, volume: 0.11, cutoff: 1800 });
   },
-  ui_back() {
-    this.tone({ freq: 660, duration: 0.05, volume: 0.14, duty: 0.25 });
-    this.tone({ freq: 440, time: 0.05, duration: 0.08, volume: 0.14, duty: 0.25 });
-  },
-  start() {
-    [523, 659, 784, 1047].forEach((f, i) => this.tone({ freq: f, time: i * 0.06, duration: 0.14, volume: 0.16, duty: 0.25 }));
-    this.noiseBurst({ time: 0.2, duration: 0.3, volume: 0.1, filter: 'highpass', freq: 3000, to: 9000 });
-  },
-  step(value) {
-    this.noiseBurst({ duration: 0.035, volume: 0.05 + value * 0.03, filter: 'bandpass', freq: 900 + Math.random() * 500, q: 3 });
+  step(fast) {
+    this.noiseBurst({ duration: 0.028, volume: 0.035 + fast * 0.025, filter: 'bandpass', freq: 640 + Math.random() * 240, q: 2.8 });
   },
   dash() {
-    this.noiseBurst({ duration: 0.22, volume: 0.22, filter: 'bandpass', freq: 400, to: 3200, q: 2 });
-    this.tone({ type: 'sawtooth', freq: 180, to: 520, duration: 0.14, volume: 0.06 });
+    this.noiseBurst({ duration: 0.18, volume: 0.16, filter: 'bandpass', freq: 380, to: 2100, q: 1.8 });
+    this.tone({ type: 'triangle', freq: 140, to: 280, duration: 0.13, volume: 0.08, cutoff: 900 });
   },
   pulse() {
-    this.tone({ type: 'sine', freq: 180, to: 38, duration: 0.5, volume: 0.6 });
-    this.tone({ type: 'sawtooth', freq: 2400, to: 160, duration: 0.35, volume: 0.1 });
-    this.noiseBurst({ duration: 0.4, volume: 0.25, filter: 'lowpass', freq: 5000, to: 300 });
+    this.tone({ type: 'sine', freq: 155, to: 34, duration: 0.55, volume: 0.55, cutoff: 600 });
+    this.tone({ type: 'triangle', freq: 1400, to: 180, duration: 0.36, volume: 0.10, cutoff: 2600 });
+    this.noiseBurst({ duration: 0.34, volume: 0.18, filter: 'lowpass', freq: 3200, to: 240 });
   },
   hack_tick(progress) {
-    this.tone({ freq: 520 + progress * 700, duration: 0.04, volume: 0.07, duty: 0.125 });
+    this.tone({ type: 'sine', freq: 520 + progress * 440, duration: 0.035, volume: 0.055, cutoff: 2200 });
   },
   hack_complete() {
-    [784, 988, 1175, 1568].forEach((f, i) => this.tone({ freq: f, time: i * 0.045, duration: 0.1, volume: 0.14, duty: 0.25 }));
-    this.tone({ type: 'triangle', freq: 2093, time: 0.2, duration: 0.25, volume: 0.1 });
+    [587.3, 739.9, 880, 1174.7].forEach((f, i) => {
+      this.tone({ type: 'triangle', freq: f, time: i * 0.05, duration: 0.14, volume: 0.12, cutoff: 2400 });
+    });
   },
   quota_met() {
-    [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone({ freq: f, time: i * 0.09, duration: 0.16, volume: 0.15, duty: 0.25 }));
+    [440, 554.4, 659.3, 880].forEach((f, i) => {
+      this.tone({ type: 'triangle', freq: f, time: i * 0.08, duration: 0.26, volume: 0.14, cutoff: 2200 });
+    });
   },
   detected() {
-    this.tone({ freq: 1320, duration: 0.07, volume: 0.2, duty: 0.25 });
-    this.tone({ freq: 1760, time: 0.08, duration: 0.14, volume: 0.2, duty: 0.25 });
+    this.tone({ type: 'triangle', freq: 880, to: 1175, duration: 0.09, volume: 0.16, cutoff: 2200 });
+    this.tone({ type: 'sine', freq: 220, duration: 0.14, volume: 0.14, cutoff: 600 });
   },
   damage() {
-    this.noiseBurst({ duration: 0.25, volume: 0.45, filter: 'lowpass', freq: 3000, to: 200 });
-    this.tone({ freq: 300, to: 60, duration: 0.3, volume: 0.25, duty: 0.5 });
+    this.noiseBurst({ duration: 0.22, volume: 0.34, filter: 'lowpass', freq: 1800, to: 160 });
+    this.tone({ type: 'sine', freq: 180, to: 46, duration: 0.28, volume: 0.34, cutoff: 500 });
   },
   guard_clear() {
-    this.tone({ freq: 700, to: 420, duration: 0.12, volume: 0.06, duty: 0.25 });
+    this.tone({ type: 'sine', freq: 520, to: 380, duration: 0.12, volume: 0.06, cutoff: 1200 });
   },
   drone_warning() {
-    for (let i = 0; i < 3; i++) this.tone({ type: 'triangle', freq: 620, to: 920, time: i * 0.22, duration: 0.2, volume: 0.25 });
+    for (let i = 0; i < 3; i++) this.tone({ type: 'triangle', freq: 520, to: 740, time: i * 0.2, duration: 0.16, volume: 0.16, cutoff: 1800 });
   },
   drone_deployed() {
-    this.tone({ type: 'sawtooth', freq: 80, to: 240, duration: 0.6, volume: 0.15 });
-    this.noiseBurst({ duration: 0.5, volume: 0.15, filter: 'bandpass', freq: 600, to: 2000 });
+    this.tone({ type: 'sawtooth', freq: 72, to: 180, duration: 0.55, volume: 0.10, cutoff: 650 });
+    this.noiseBurst({ duration: 0.42, volume: 0.12, filter: 'bandpass', freq: 500, to: 1600 });
   },
   lockdown() {
-    for (let i = 0; i < 4; i++) this.tone({ freq: i % 2 ? 250 : 320, time: i * 0.18, duration: 0.17, volume: 0.22, duty: 0.5 });
+    for (let i = 0; i < 3; i++) this.tone({ type: 'triangle', freq: i % 2 ? 220 : 277, time: i * 0.2, duration: 0.18, volume: 0.18, cutoff: 900 });
   },
   extracted() {
-    [659, 784, 988, 1319, 988, 1319, 1568].forEach((f, i) => this.tone({ freq: f, time: i * 0.08, duration: 0.18, volume: 0.16, duty: 0.25 }));
-    this.tone({ type: 'triangle', freq: 330, time: 0.3, duration: 0.6, volume: 0.25 });
-    this.noiseBurst({ time: 0.5, duration: 0.6, volume: 0.08, filter: 'highpass', freq: 6000 });
+    [523.3, 659.3, 784, 1046.5].forEach((f, i) => this.tone({ type: 'triangle', freq: f, time: i * 0.07, duration: 0.28, volume: 0.14, cutoff: 2600 }));
   },
   failure() {
-    [440, 392, 349, 262].forEach((f, i) => this.tone({ freq: f, time: i * 0.16, duration: 0.3, volume: 0.18, duty: 0.5, vibrato: 6 }));
-    this.noiseBurst({ duration: 0.8, volume: 0.15, filter: 'lowpass', freq: 1200, to: 100 });
-  },
-  takeover() {
-    this.tone({ type: 'sawtooth', freq: 200, to: 1200, duration: 0.25, volume: 0.08 });
-    this.tone({ freq: 1200, time: 0.25, duration: 0.1, volume: 0.12, duty: 0.125 });
+    [330, 293.7, 246.9].forEach((f, i) => this.tone({ type: 'triangle', freq: f, time: i * 0.14, duration: 0.28, volume: 0.15, cutoff: 1000 }));
   },
 };

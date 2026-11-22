@@ -3,32 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Ghostline: a stealth heist played by a neural network</title>
-<meta name="description" content="A pixel-art stealth heist where a trained recurrent neural network plays by exactly the same rules you do. Watch the AI crack six facilities live in your browser, or take the controls yourself.">
-<meta name="theme-color" content="#07070d">
+<title>Ghostline — Procedural Stealth RL &amp; Live Browser Neural Policy</title>
+<meta name="description" content="Watch a 1.45M-parameter CNN + Attention + GRU-384 recurrent policy infiltrate procedural facilities live in your browser on identical player-equivalent rules, inspect its real-time internals, or race its ghost.">
+<meta name="theme-color" content="#090B0E">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Ghostline: watch a neural network pull off a pixel-art heist">
-<meta property="og:description" content="Six facilities, cameras, guards and drones. A 1.45M-parameter recurrent policy runs live in your browser on the same deterministic rules as you. Watch it, or try to beat it.">
+<meta property="og:title" content="Ghostline — Stealth Infiltration Played by a Recurrent Neural Network">
+<meta property="og:description" content="1.45M FP32 parameters running locally in a Web Worker with 6,256/6,256 ONNX parity. Watch live, inspect GRU-384 internals & 24-ray LiDAR, or race the AI ghost.">
 <meta property="og:image" content="https://ghostline-rho.vercel.app/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Ghostline pixel-art facility with the AI runner evading a guard's vision cone">
+<meta property="og:image:alt" content="Ghostline stealth infiltration studio showing a neural runner navigating analytic vision cones with live GRU-384 telemetry">
 <meta property="og:url" content="https://ghostline-rho.vercel.app/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="preload" href="fonts/pixelify-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/manrope-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{CSS}}">
 </head>
 <body>
-<div id="boot" role="status">Loading Ghostline…</div>
-<canvas id="screen" tabindex="0" aria-label="Ghostline game screen"></canvas>
+<div id="boot" role="status">INITIALIZING GHOSTLINE…</div>
+<canvas id="screen" tabindex="0" aria-label="Ghostline tactical facility viewport"></canvas>
 <div id="crt" aria-hidden="true"></div>
 <div id="interface"></div>
 <p id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></p>
-<noscript>Ghostline needs JavaScript to run the game.</noscript>
+<noscript>Ghostline requires JavaScript to run the deterministic simulation and neural policy.</noscript>
 <script src="{{APP}}" defer></script>
 </body>
 </html>

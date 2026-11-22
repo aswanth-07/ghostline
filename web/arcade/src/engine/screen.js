@@ -1,16 +1,16 @@
-// Pixel-perfect presentation: the game renders into a low-resolution canvas
-// whose every game pixel covers an integer number of device pixels, so the
-// browser's nearest-neighbour upscale is exact on any phone or monitor.
+// High-DPI native viewport canvas: renders crisp architectural visuals,
+// smooth analytic visibility cones, and cleaned 3/4 sprites at full Retina
+// resolution with zero blocky 360p pixel mud.
 
 export class Screen {
   constructor(canvas, crt) {
     this.canvas = canvas;
     this.crt = crt;
     this.ctx = canvas.getContext('2d', { alpha: false });
-    this.width = 320;
-    this.height = 180;
-    this.scale = 1;
+    this.width = 1280;
+    this.height = 720;
     this.dpr = 1;
+    this.scale = 1;
     this.listeners = [];
     const resize = () => this.resize();
     window.addEventListener('resize', resize);
@@ -28,47 +28,36 @@ export class Screen {
   }
 
   resize() {
-    const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     const viewport = window.visualViewport;
     const cssW = Math.max(1, Math.round(viewport ? viewport.width : window.innerWidth));
     const cssH = Math.max(1, Math.round(viewport ? viewport.height : window.innerHeight));
-    const deviceW = Math.round(cssW * dpr);
-    const deviceH = Math.round(cssH * dpr);
-    const landscape = deviceW >= deviceH;
-    // Game pixels along the short side: enough world to read the situation,
-    // chunky enough that the pixels are the point.
-    const target = landscape ? 360 : 380;
-    const scale = Math.max(1, Math.round(Math.min(deviceW, deviceH) / target));
-    const width = Math.ceil(deviceW / scale);
-    const height = Math.ceil(deviceH / scale);
-    const changed = width !== this.width || height !== this.height || scale !== this.scale || dpr !== this.dpr;
-    this.width = width;
-    this.height = height;
-    this.scale = scale;
+    const backingW = Math.round(cssW * dpr);
+    const backingH = Math.round(cssH * dpr);
+    const changed = cssW !== this.width || cssH !== this.height || dpr !== this.dpr;
+    this.width = cssW;
+    this.height = cssH;
     this.dpr = dpr;
-    if (this.canvas.width !== width) this.canvas.width = width;
-    if (this.canvas.height !== height) this.canvas.height = height;
-    const styleW = `${(width * scale) / dpr}px`;
-    const styleH = `${(height * scale) / dpr}px`;
-    for (const element of [this.canvas, this.crt]) {
-      element.style.width = styleW;
-      element.style.height = styleH;
+    this.scale = dpr;
+    if (this.canvas.width !== backingW) this.canvas.width = backingW;
+    if (this.canvas.height !== backingH) this.canvas.height = backingH;
+    this.canvas.style.width = `${cssW}px`;
+    this.canvas.style.height = `${cssH}px`;
+    if (this.crt) {
+      this.crt.style.width = `${cssW}px`;
+      this.crt.style.height = `${cssH}px`;
+      this.crt.style.setProperty('--px', '2px');
     }
-    this.crt.style.setProperty('--px', `${scale / dpr}px`);
-    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (changed) for (const listener of this.listeners) listener(this);
   }
 
-  // Client coordinates to game pixels.
   toGame(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
-    return [
-      ((clientX - rect.left) / rect.width) * this.width,
-      ((clientY - rect.top) / rect.height) * this.height,
-    ];
+    return [clientX - rect.left, clientY - rect.top];
   }
 
   setCrt(enabled) {
-    this.crt.classList.toggle('on', Boolean(enabled));
+    if (this.crt) this.crt.classList.toggle('on', Boolean(enabled));
   }
 }

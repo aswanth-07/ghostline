@@ -1,40 +1,75 @@
-import { Simulation, decodeAction } from '../core/simulation.js';
-import { TIERS } from '../core/config.js';
+// Style 1 Architectural Noir Studio UI shell.
+// Clean editorial typography (Manrope + JetBrains Mono), unobstructed floating
+// corner HUD, docked 60 FPS Neural Policy Inspector, Sector browser, SVG
+// Research & Benchmarks studio, and matched Human-vs-AI debrief.
+
+import { Simulation } from '../core/simulation.js';
+import { TIERS, TILE_DOOR, TILE_WALL } from '../core/config.js';
 import { THEMES } from '../engine/palette.js';
 import { moveFromVector } from '../engine/input.js';
-import { drawLogo, logoSize } from './logo.js';
 import { WorldRenderer } from './world.js';
 import { MAPS, randomMap } from './maps.js';
-import { SHOWCASE_ID, humanComparison, missionGoal, playHint } from './experience.js';
+import { PLAY_SHOWCASE_ID, SHOWCASE_ID, humanComparison, playHint } from './experience.js';
+import { TACTICAL_SPECS } from './tactical.js';
+import { sprites } from './sprites.js';
+
+const MOVE_TAG = ['HOLD', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 const REPO = 'https://github.com/aswanth-07/ghostline';
 const SITE = 'https://ghostline-rho.vercel.app/';
-const RATES = [99.8, 100, 96.4, 98, 99, 89.6];
-const INTERVALS = ['98.9–100.0', '99.2–100.0', '94.4–97.7', '96.4–98.9', '97.7–99.6', '86.6–92.0'];
+const RATES = [99.8, 100.0, 96.4, 98.0, 99.0, 89.6];
+const LO_CI = [98.9, 99.2, 94.4, 96.4, 97.7, 86.6];
+const HI_CI = [100.0, 100.0, 97.7, 98.9, 99.6, 92.0];
+const MEDIANS = [13.0, 12.7, 21.9, 23.2, 27.9, 31.1];
+
 const ICONS = {
-  play: 'M5 2h2v2h2v2h2v4H9v2H7v2H5z',
-  robot: 'M7 0h2v3h5v10H2V3h5zM0 6h2v5H0zm14 0h2v5h-2z',
-  hand: 'M6 1h2v7h1V3h2v5h1V5h2v7h-2v3H5v-2H3v-2H1V7h2v2h3z',
-  pause: 'M3 2h4v12H3zm6 0h4v12H9z',
-  back: 'M6 2h2v3h6v2H8v7H6v-3H4V9H2V7h2V5h2z',
-  next: 'M8 2h2v3h2v2h2v2h-2v2h-2v3H8V9H2V7h6z',
-  sound: 'M2 6h3V4h2V2h2v12H7v-2H5v-2H2zm9-2h2v2h2v4h-2v2h-2v-2h2V6h-2z',
-  mute: 'M2 6h3V4h2V2h2v12H7v-2H5v-2H2zm9-1h2v2h2v2h-2v2h-2V9h2V7h-2z',
-  eye: 'M4 3h8v2h2v2h2v2h-2v2h-2v2H4v-2H2V9H0V7h2V5h2zm2 3v4h4V6z',
-  pulse: 'M7 0h2v4h2v2h5v2h-5v2H9v5H7v-5H5V8H0V6h5V4h2z',
-  dash: 'M8 0h5l-5 6h5L3 16l3-8H2z',
-  gear: 'M6 0h4v2h3v3h3v6h-3v3h-3v2H6v-2H3v-3H0V5h3V2h3zm0 5v6h4V5z',
-  link: 'M1 3h7v2H3v6h5v2H1zm7 0h7v10H8v-2h5V5H8zm-3 4h6v2H5z',
-  grid: 'M1 1h6v6H1zm8 0h6v6H9zm-8 8h6v6H1zm8 0h6v6H9z',
-  close: 'M2 0l6 6 6-6 2 2-6 6 6 6-2 2-6-6-6 6-2-2 6-6-6-6z',
+  play: '<path d="M5 3.5l8 4.5-8 4.5z" fill="currentColor"/>',
+  back: '<path d="M10.5 3.5L6 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  next: '<path d="M5.5 3.5L10 8l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  pause: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  sound: '<path d="M3 6.2h2.6L9 3.5v9L5.6 9.8H3zM11.5 5.6a3.5 3.5 0 010 4.8M13.5 3.8a6 6 0 010 8.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  mute: '<path d="M3 6.2h2.6L9 3.5v9L5.6 9.8H3zM11.5 6l3 4M14.5 6l-3 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  eye: '<path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.9" fill="currentColor"/>',
+  grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="4.5" height="4.5" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+  cpu: '<rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+  ghost: '<path d="M8 2.5a4.2 4.2 0 00-4.2 4.2v6.3l1.7-1.2 1.2 1.2 1.3-1.2 1.3 1.2 1.2-1.2 1.7 1.2V6.7A4.2 4.2 0 008 2.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="6.6" cy="6.8" r="0.8" fill="currentColor"/><circle cx="9.4" cy="6.8" r="0.8" fill="currentColor"/>',
+  radar: '<circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3" opacity="0.5"/><circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 8l3.8-3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  gear: '<circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9L11 5M5 11l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  link: '<path d="M6.5 9.5l3-3M7.5 4.8l1.2-1.2a2.6 2.6 0 013.7 3.7l-1.2 1.2M8.5 11.2l-1.2 1.2a2.6 2.6 0 01-3.7-3.7l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  restart: '<path d="M3.5 8a4.5 4.5 0 118.2 2.6M3.5 4.5V8H7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  hand: '<path d="M6.5 8.5V3.5a1 1 0 012 0V7M8.5 6.8V4.2a1 1 0 012 0V7.5M10.5 7.2V5.4a1 1 0 012 0V10a3.8 3.8 0 01-3.8 3.8H7.2a3.2 3.2 0 01-2.6-1.4L3 10.1a1 1 0 011.5-1.3l2 1.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  dash: '<path d="M9 2L4.2 8.6H8L7 14l4.8-6.6H8z" fill="currentColor"/>',
+  pulse: '<circle cx="8" cy="8" r="2" fill="currentColor"/><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 2"/>',
+  expand: '<path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  map: '<path d="M2 3.5l4-1.2 4 1.4 4-1.2v10l-4 1.2-4-1.4-4 1.2zM6 2.3v10M10 3.7v10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
 };
 
-function icon(name) { return `<svg class="pixel-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS[name] || ICONS.grid}" fill="currentColor" fill-rule="evenodd"/></svg>`; }
-function escape(value) { return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'); }
-function name(map) { return map.id === 'random' ? 'Random facility' : THEMES[map.theme].name.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()); }
-function clock(seconds) { const s = Math.max(0, Math.ceil(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
-function button(action, label, glyph, style = '', extra = '') { return `<button type="button" data-action="${action}" class="btn ${style}" ${extra.includes('aria-label=') ? '' : `aria-label="${escape(label)}"`} ${extra}>${glyph ? icon(glyph) : ''}<span>${label}</span></button>`; }
-function sentence(value) { return value.toLowerCase().replace(/(^|[.!?]\s+)\w/g, (s) => s.toUpperCase()); }
+function icon(name) {
+  return `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">${ICONS[name] || ICONS.grid}</svg>`;
+}
+
+function escape(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+function mapTitle(map) {
+  return map.id === 'random' ? 'Custom Facility' : THEMES[map.theme].name;
+}
+
+function clock(seconds) {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function sentence(value) {
+  return value.toLowerCase().replace(/(^|[.!?]\s+)\w/g, (s) => s.toUpperCase());
+}
+
+function btn(action, label, glyph = null, cls = '', extra = '') {
+  const aria = extra.includes('aria-label=') ? '' : `aria-label="${escape(label)}"`;
+  return `<button type="button" data-action="${action}" class="btn ${cls}" ${aria} ${extra}>${glyph ? icon(glyph) : ''}<span>${label}</span></button>`;
+}
 
 export class ArcadeShell {
   constructor(app) {
@@ -47,7 +82,15 @@ export class ArcadeShell {
     this.elapsed = 0;
     this.returnFocus = null;
     this.stickPointer = null;
+    this.hintsHidden = false;
+    this.playTactical = true;
+
     this.root.addEventListener('click', (event) => {
+      const chBtn = event.target.closest('[data-tensor-ch]');
+      if (chBtn) {
+        this.app.inspector.setChannel(chBtn.dataset.tensorCh);
+        return;
+      }
       const control = event.target.closest('[data-action]');
       if (control && !control.disabled) this.act(control.dataset.action, control);
     });
@@ -60,10 +103,16 @@ export class ArcadeShell {
     window.addEventListener('blur', () => this.clearTouch());
     window.addEventListener('resize', () => { this.clearTouch(); this.syncLayout(); });
     document.addEventListener('keydown', (event) => this.keyboard(event));
+    sprites.onLoad(() => {
+      if (this.panel?.type === 'sectors') {
+        this.previews.clear();
+        this.paintPreviews();
+      }
+    });
   }
 
   get game() { return this.app.sceneName === 'game' ? this.app.scene : null; }
-  get phone() { return window.innerWidth < 800 || window.innerHeight < 500; }
+  get phone() { return window.innerWidth < 1080 || window.innerHeight < 500; }
   get blocking() { return Boolean(this.panel || (this.inspection && this.phone)); }
 
   render() {
@@ -73,39 +122,161 @@ export class ArcadeShell {
     document.body.classList.toggle('has-panel', Boolean(this.panel));
     document.body.classList.toggle('inspecting', this.inspection);
     document.body.classList.toggle('touch-input', app.input.touchMode);
-    this.root.innerHTML = `${this.game ? this.gameMarkup() : this.titleMarkup()}${this.panel ? this.panelMarkup() : ''}${this.inspection ? this.inspectionMarkup() : ''}<div class="toast" id="toast" role="status" hidden></div>`;
+
+    this.root.innerHTML = `${this.game ? this.gameMarkup() : this.titleMarkup()}${this.panel ? this.panelMarkup() : ''}${this.game ? this.inspectionMarkup() : ''}<div class="toast" id="toast" role="status" hidden></div>`;
+
     if (this.game) {
       const human = this.game.session.controller === 'human';
       document.body.classList.toggle('human-playing', human);
-      this.root.querySelector('.touch-controls').hidden = !human;
-      this.root.querySelector('main').insertAdjacentHTML('beforeend', '<aside class="facility-map"><canvas id="facility-map" width="144" height="96" aria-label="Facility overview: cyan runner, amber terminals and green extraction"></canvas><span><b class="runner-key">Runner</b> · <b class="data-tone">data</b> · <b class="success-tone">exit</b></span><p id="equipment" hidden></p></aside>');
+      const touchEl = this.root.querySelector('.touch-controls');
+      if (touchEl) touchEl.hidden = !human;
     }
-    this.root.querySelectorAll('[data-logo]').forEach((canvas) => this.logo(canvas));
+
     if (this.panel?.type === 'sectors') this.paintPreviews();
     if (this.panel?.type === 'results') this.paintRoute();
+    if (this.panel?.type === 'map') this.paintFullMap();
     this.syncLayout();
     this.refreshGame();
+    this.refreshControls();
     this.refreshAgent();
+
     if (this.blocking) {
       const target = this.root.querySelector('[data-focus]') || this.root.querySelector('.sheet button, .inspection button');
       target?.focus({ preventScroll: true });
     }
   }
 
+  // ----------------------------------------------------------------- title
   titleMarkup() {
-    return `<main class="title-view"><div class="title-art-label">${icon('eye')} Ember Foundry · facility preview</div><section class="title-copy" aria-labelledby="title-heading"><canvas data-logo class="wordmark" aria-hidden="true"></canvas><h1 class="sr-only">Ghostline</h1><h2 id="title-heading">The heist is real.<br><span>The runner is AI.</span></h2><p class="title-description">Steal the data. Dodge security. Get out.<br>Watch a trained neural network play by the same rules you do, then take the mission yourself.</p><div class="title-actions">${button('watch', 'Watch the AI', 'robot', 'primary ai')}${button('play', 'Play yourself', 'hand', 'human')}</div><p class="start-note">A selected 29-second heist. AI downloads when you choose Watch (5.8 MB).</p><nav class="title-links" aria-label="Explore Ghostline">${button('sectors', 'Browse sectors', 'grid', 'quiet')}${button('research', 'How the AI works', 'eye', 'quiet')}${button('settings', 'Settings', 'gear', 'quiet')}</nav></section><footer class="title-footer"><span>By A. Aswanth Raj</span><div><a href="${REPO}" target="_blank" rel="noopener">Source & evidence ${icon('link')}</a><a href="LICENSE.txt" target="_blank" rel="noopener">MIT license</a></div></footer></main>`;
+    return `<main class="title-view"><div class="title-scrim" aria-hidden="true"></div><div class="title-live-chip"><span class="live-dot"></span><span>LIVE · SEC-06 GHOSTLINE CORE</span></div><section class="title-hero" aria-labelledby="title-heading"><div class="wordmark-row"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3.5" fill="none" stroke="#78B7D8" stroke-width="1.5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4" stroke="currentColor" stroke-width="1.2" opacity="0.55"/></svg><span class="wordmark-text">GHOSTLINE</span><span class="version-pill">GhostlineEnv-v1</span></div><h1 id="title-heading">Stealth infiltration,<br>played by a <span>recurrent neural network</span>.</h1><p class="title-copy">One deterministic 60 Hz simulation. Identical rules and player-equivalent observations for human and policy. Watch the 1.45M-parameter GRU-384 run locally in your browser, inspect its live internals, or race its hologram ghost.</p><div class="title-metrics"><div class="metric-card"><strong>1.45M</strong><span>FP32 Parameters</span></div><div class="metric-card"><strong>89.6–100%</strong><span>3,000 Held-Out</span></div><div class="metric-card"><strong>6,256 / 6,256</strong><span>ONNX Parity</span></div><div class="metric-card"><strong>Local Worker</strong><span>Zero Cloud API</span></div></div><div class="title-actions">${btn('watch', 'Watch AI Run', 'play', 'btn-primary')}${btn('play', 'Play Mission', 'hand', 'btn-secondary')}${btn('sectors', 'Browse 6 Sectors', 'grid', 'btn-ghost')}</div><p class="title-footnote">Watch AI launches Ghostline Core (L6 · 9 guards, 6 alarm cameras, live drone). Play launches Ember Foundry (L5 · 8 guards, 6 cameras, exact quota).</p></section><footer class="title-footer"><div class="footer-links">${btn('research', 'Research & Benchmarks', 'cpu', 'btn-link')}${btn('settings', 'Settings', 'gear', 'btn-link')}<a class="btn btn-link" href="${REPO}" target="_blank" rel="noopener">${icon('link')}<span>Source & Evidence</span></a><a class="btn btn-link" href="LICENSE.txt" target="_blank" rel="noopener"><span>MIT License</span></a></div><span class="author-credit">A. Aswanth Raj · Procedural Stealth RL Benchmark</span></footer></main>`;
   }
 
+  // ----------------------------------------------------------------- game HUD
   gameMarkup() {
     const scene = this.game;
     const watching = scene.session.controller === 'agent';
-    return `<main class="mission-view" aria-label="Active mission"><header class="mission-header"><div class="mission-name">${button('menu', 'Menu', 'back', 'compact quiet')}<div><strong>${escape(name(scene.map))}</strong><span>Level ${scene.map.tier} · ${TIERS[scene.map.tier].name}</span></div></div><div class="mission-goal"><span id="goal">Link the data quota</span><strong id="quota-count" class="data-tone"></strong></div><div class="mission-resources"><span class="resource" title="Integrity remaining"><span>Integrity</span><strong id="integrity"></strong></span><span class="resource"><span>Trace</span><strong id="trace"></strong></span><span class="resource"><span>Time left</span><strong id="clock"></strong></span></div></header><div class="mission-caption"><span id="controller" class="controller">${watching ? 'AI playing' : 'You are playing'}</span><p id="cue" aria-hidden="true"></p></div><div class="mission-tools">${button('sound', this.app.store.settings.sound ? 'Mute' : 'Sound on', this.app.store.settings.sound ? 'sound' : 'mute', 'compact quiet', 'id="sound-button"')}${button('pause', 'Pause', 'pause', 'compact quiet')}${button('fullscreen', 'Fullscreen', 'grid', 'compact quiet fullscreen-button')}</div><aside class="play-hint" id="play-hint" hidden><span id="hint-text"></span>${button('dismiss-hints', 'Hide hints', 'close', 'compact quiet')}</aside><nav class="mission-controls" aria-label="Mission controls"><div class="watch-navigation" ${watching ? '' : 'hidden'}>${button('prev', 'Previous sector', 'back', 'icon-button', 'aria-label="Previous sector"')}${button('sectors', 'Sectors', 'grid', 'quiet')}${button('next', 'Next sector', 'next', 'icon-button', 'aria-label="Next sector"')}${button('speed', `${scene.session.speed}× speed`, null, 'quiet', 'id="speed-button"')}</div><div class="mission-secondary">${button('inspect', 'Inspect AI', 'eye', 'quiet', `aria-expanded="${this.inspection}" aria-controls="ai-inspection"`)}${button('help', 'Controls', 'hand', 'quiet')}</div>${button('take', watching ? 'Take control' : 'Let AI play', watching ? 'hand' : 'robot', `primary ${watching ? 'human' : 'ai'}`, 'id="take-button"')}</nav><div class="touch-controls" aria-label="Touch controls"><div class="movement-stick" data-touch="stick" role="group" aria-label="Movement stick"><span class="stick-cross"></span><span class="stick-knob"></span><span class="stick-label">Move</span></div><div class="touch-actions"><button type="button" class="touch-action dash-action" data-touch="dash" aria-label="Hold to dash">${icon('dash')}<span>Dash</span><small id="dash-charge"></small></button><button type="button" class="touch-action pulse-action" data-touch="pulse" aria-label="Hold to use disruption pulse">${icon('pulse')}<span>Pulse</span><small id="pulse-charge"></small></button></div></div></main>`;
+    const theme = THEMES[scene.map.theme];
+    const s = this.app.store.settings;
+    const modeLabel = watching ? 'AI POLICY ACTIVE' : scene.tactical ? 'TACTICAL PLAY' : 'V1 BENCHMARK';
+    const middleGroup = watching
+      ? `${btn('toggle-vision', 'LiDAR', 'radar', `btn-dock ${s.vision ? 'active' : ''}`, 'id="btn-lidar" data-kbd="V"')}${btn('toggle-sight', 'Sight', 'eye', `btn-dock dock-hide-sm ${s.agentSightOnly ? 'active' : ''}`, 'id="btn-sight" data-kbd="O"')}${btn('toggle-map', 'Map', 'map', 'btn-dock', 'data-kbd="Tab"')}`
+      : `${btn('toggle-map', 'Map', 'map', 'btn-dock', 'data-kbd="Tab"')}${btn('toggle-ghost', 'Ghost', 'ghost', `btn-dock dock-hide-sm ${s.ghost ? 'active' : ''}`, 'id="btn-ghost" data-kbd="G"')}`;
+    return `<main class="mission-view" aria-label="Active mission"><header class="hud-top"><div class="hud-pill hud-left"><div class="hud-seg">${btn('menu', 'Menu', 'back', 'btn-hud-quiet')}</div><div class="hud-seg hud-identity"><strong>GHOSTLINE</strong><span class="mono-dim">${escape(theme.code || 'SEC')} · ${escape(mapTitle(scene.map))} · L${scene.map.tier}</span></div><div class="hud-seg hud-mode-seg"><span class="mode-dot" id="mode-dot" data-mode="${watching ? 'agent' : 'human'}"></span><span id="controller" class="mono-label">${modeLabel}</span></div></div><div class="hud-pill hud-right"><div class="hud-seg"><span class="hud-k">DATA QUOTA</span><strong id="quota-count" class="hud-v tone-amber">0 / 7</strong></div><div class="hud-seg"><span class="hud-k">INTEGRITY</span><div class="pips" id="integrity-pips"><span class="pip on"></span><span class="pip on"></span><span class="pip on"></span></div></div><div class="hud-seg"><span class="hud-k">TRACE</span><strong id="trace" class="hud-v">0%</strong></div><div class="hud-seg hud-equip" id="hud-equip"><span class="hud-k">DASH · PULSE</span><strong id="equipment" class="hud-v mono-sm">100% · 4</strong></div><div class="hud-seg"><span class="hud-k">CLOCK</span><strong id="clock" class="hud-v">3:25</strong></div><div class="hud-seg hud-icon-seg">${btn('sound', s.sound ? 'Mute' : 'Unmute', s.sound ? 'sound' : 'mute', 'btn-icon', 'id="sound-button"')}${btn('pause', 'Pause', 'pause', 'btn-icon')}${btn('fullscreen', 'Fullscreen', 'expand', 'btn-icon fullscreen-button')}</div></div></header><div class="event-whisper" id="event-whisper"><span id="cue"></span></div><div class="ai-live-strip" id="ai-live-strip" ${watching ? '' : 'hidden'}><span class="ai-phase" id="ai-phase">ACQUIRE</span><span id="ai-action-chip" class="mono-label">SYNCING POLICY…</span><span class="ai-sep">·</span><span id="ai-val-chip" class="mono-dim">V(s) —</span><span class="ai-sep">·</span><span id="ai-threat-chip" class="mono-dim">CLEAR</span></div><aside class="play-hint" id="play-hint" hidden><span id="hint-text"></span>${btn('dismiss-hints', 'Hide', 'close', 'btn-xs')}</aside><div class="hud-bottom"><button type="button" class="minimap-card" data-action="toggle-map" aria-label="Open full facility blueprint map"><div class="minimap-head"><span>FACILITY MAP</span><span class="map-kbd">TAB</span><span id="elapsed-clock">T+0.0s</span></div><canvas id="facility-map" width="448" height="264" aria-label="Facility overview map"></canvas></button><nav class="dock-pill" aria-label="Mission controls"><div class="dock-group">${btn('prev', 'Previous', 'back', 'btn-icon-sm dock-hide-sm', 'aria-label="Previous sector"')}${btn('sectors', 'Sectors', 'grid', 'btn-dock')}${btn('next', 'Next', 'next', 'btn-icon-sm dock-hide-sm', 'aria-label="Next sector"')}</div><span class="dock-sep dock-hide-sm"></span><div class="dock-group">${middleGroup}</div><span class="dock-sep dock-hide-sm"></span><div class="dock-group">${watching ? btn('speed', `${scene.session.speed}×`, null, 'btn-dock mono-btn dock-hide-sm', 'id="speed-button"') : btn('restart', 'Restart', 'restart', 'btn-dock dock-hide-sm', 'data-kbd="R"')}${btn('inspect', 'Inspector', 'cpu', `btn-dock ${this.inspection ? 'active' : ''}`, `id="btn-inspector" aria-expanded="${this.inspection}" aria-controls="ai-inspection" data-kbd="I"`)}${btn('take', watching ? 'Take Control' : 'Let AI Play', watching ? 'hand' : 'cpu', 'btn-dock-primary', 'id="take-button" data-kbd="T"')}</div></nav></div><div class="touch-controls" aria-label="Touch controls"><div class="movement-stick" data-touch="stick" role="group" aria-label="Movement stick"><span class="stick-ring"></span><span class="stick-knob"></span></div><div class="touch-actions"><button type="button" class="touch-action" data-touch="dash" aria-label="Hold to dash">${icon('dash')}<span>Dash</span><small id="dash-charge">100%</small></button><button type="button" class="touch-action pulse-btn" data-touch="pulse" aria-label="Use disruption pulse">${icon('pulse')}<span>Pulse</span><small id="pulse-charge">0</small></button></div></div></main>`;
   }
 
+  // ----------------------------------------------------------------- ML sidebar
+  inspectionMarkup() {
+    const ch = this.app.inspector.channel;
+    return `<aside class="inspection ${this.inspection ? 'open' : ''}" id="ai-inspection" ${this.inspection ? '' : 'hidden'} role="${this.phone ? 'dialog' : 'complementary'}" ${this.phone ? 'aria-modal="true"' : ''} aria-labelledby="inspection-title"><header class="ml-header"><div><h2 id="inspection-title">Neural Policy Inspector</h2><span class="ml-sub">CNN + Masked Attention + GRU-384</span></div><div class="ml-header-right"><span class="ml-badge" id="ml-latency-badge">GRU-384</span>${btn('inspect', 'Close inspector', 'close', 'btn-icon-sm', 'aria-label="Close inspector"')}</div></header><div class="ml-body"><section class="ml-section"><div class="ml-sec-head"><span>01 / Local Tensor (15×15)</span><div class="ch-tabs" role="group" aria-label="Tensor channel"><button type="button" data-tensor-ch="all" class="ch-tab ${ch === 'all' ? 'active' : ''}">ALL</button><button type="button" data-tensor-ch="danger" class="ch-tab ${ch === 'danger' ? 'active' : ''}">DANGER</button><button type="button" data-tensor-ch="geom" class="ch-tab ${ch === 'geom' ? 'active' : ''}">GEOM</button><button type="button" data-tensor-ch="mem" class="ch-tab ${ch === 'mem' ? 'active' : ''}">MEM</button></div></div><div class="ml-card ml-tensor-grid"><canvas id="obs-canvas" class="ml-obs-canvas" data-w="116" data-h="116" aria-label="15 by 15 player-equivalent local occupancy tensor"></canvas><div class="ml-kv-list"><div class="ml-kv"><span>Action</span><strong id="ml-action">—</strong></div><div class="ml-kv"><span>Step</span><strong id="ml-decisions">#0</strong></div><div class="ml-kv"><span>Entropy</span><strong id="ml-entropy">—</strong></div><div class="ml-kv"><span>Params</span><strong>1.45M FP32</strong></div><div class="ml-mask-row"><span id="ml-mask-dash" class="mask-chip">DASH OK</span><span id="ml-mask-pulse" class="mask-chip">PULSE OK</span></div></div></div></section><section class="ml-section"><div class="ml-sec-head"><span>02 / Policy Distribution</span><strong>36 Discrete Actions</strong></div><div class="ml-card ml-compass-grid"><canvas id="compass-canvas" class="ml-compass-canvas" data-w="96" data-h="96" aria-label="Eight-direction action probability compass"></canvas><div class="ml-bars"><div class="ml-bar-row"><span>TOP-1</span><div class="ml-track"><div id="ml-bar-top" class="ml-fill"></div></div><span id="ml-pct-top">—</span></div><div class="ml-bar-row"><span>DASH</span><div class="ml-track"><div id="ml-bar-dash" class="ml-fill amber"></div></div><span id="ml-pct-dash">—</span></div><div class="ml-bar-row"><span>PULSE</span><div class="ml-track"><div id="ml-bar-pulse" class="ml-fill violet"></div></div><span id="ml-pct-pulse">—</span></div></div></div></section><section class="ml-section"><div class="ml-sec-head"><span>03 / Critic Value V(s)</span><div class="ml-val-readout"><strong id="ml-value-now">—</strong><span id="ml-value-delta" class="ml-delta"></span></div></div><div class="ml-card ml-canvas-card"><canvas id="val-canvas" class="ml-wide-canvas" data-w="286" data-h="68" aria-label="Critic value estimate over time"></canvas><div class="ml-legend"><span><i class="lg-dot amber"></i>Data linked</span><span><i class="lg-dot danger"></i>Detected</span><span><i class="lg-dot violet"></i>Pulse</span></div></div></section><section class="ml-section"><div class="ml-sec-head"><span>04 / Recurrent State (384-D)</span><strong id="ml-gru-norm">‖h‖ —</strong></div><div class="ml-card ml-canvas-card"><canvas id="gru-canvas" class="ml-wide-canvas" data-w="286" data-h="88" aria-label="384-unit GRU hidden activation matrix"></canvas><div class="ml-legend"><span><i class="lg-dot steel"></i>Positive</span><span><i class="lg-dot amber"></i>Negative</span><span class="ml-note">Measured activations</span></div></div></section><section class="ml-section"><div class="ml-sec-head"><span>05 / Entity Attention Slots</span><strong>Player-Equivalent</strong></div><div class="ml-card ml-slots" id="ml-entity-slots"><span class="ml-slot-empty">Scanning local percepts…</span></div></section></div><footer class="ml-footer"><p>GhostlineEnv-v1 · SHA-256 verified ONNX parity (6,256/6,256 decisions). No hidden coordinates.</p>${btn('research', 'Research & Benchmarks', 'link', 'btn-xs-wide')}</footer></aside>`;
+  }
+
+  // ----------------------------------------------------------------- modals
+  panelMarkup() {
+    const { type } = this.panel;
+    const large = ['sectors', 'research', 'results', 'map'].includes(type);
+    const contents = type === 'sectors' ? this.sectorMarkup()
+      : type === 'research' ? this.researchMarkup()
+      : type === 'settings' ? this.settingsMarkup()
+      : type === 'results' ? this.resultsMarkup()
+      : type === 'loading' ? this.loadingMarkup()
+      : type === 'help' ? this.helpMarkup()
+      : type === 'map' ? this.mapMarkup()
+      : this.pauseMarkup();
+    const headings = {
+      sectors: 'Facility Sectors',
+      research: 'Architecture & Evaluation',
+      settings: 'Studio Settings',
+      results: this.game?.debrief?.success ? 'Extraction Confirmed' : 'Mission Terminated',
+      loading: 'Loading FP32 Neural Policy',
+      help: 'Controls & Mechanics',
+      map: `${escape(mapTitle(this.game.map))} · Facility Blueprint`,
+      pause: 'Mission Paused',
+    };
+    return `<div class="panel-backdrop"><section class="sheet ${large ? 'sheet-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="panel-title"><header class="sheet-header"><div><span class="sheet-kicker">GHOSTLINE // STUDIO</span><h2 id="panel-title">${headings[type]}</h2></div>${type === 'loading' ? '' : btn('close-panel', 'Close', 'close', 'btn-icon', 'aria-label="Close panel"')}</header><div class="sheet-content">${contents}</div></section></div>`;
+  }
+
+  mapMarkup() {
+    const scene = this.game;
+    const sim = scene.session.sim;
+    const rem = sim.level.terminals.filter((t) => !t.completed).length;
+    const modeNote = scene.tactical
+      ? `Tactical Play · Exact Quota (${sim.level.terminals.length} required nodes) · ${sim.level.guards.length} Guards · ${sim.level.cameras.length} Cameras`
+      : `v1 Benchmark Contract · ${sim.level.guards.length} Guards · ${sim.level.cameras.length} Cameras`;
+    return `<div class="bp-bar"><span class="mono-dim">${modeNote}</span><span class="mono-label">${sim.quotaMet ? 'QUOTA SECURED · PROCEED TO EXTRACTION' : `${sim.data}/${sim.level.quota} DATA · ${rem} NODE${rem === 1 ? '' : 'S'} LEFT`}</span></div><div class="bp-frame"><canvas id="full-blueprint" width="900" height="520" aria-label="Full facility tactical blueprint map"></canvas></div><div class="bp-legend"><span><i class="lg-dot white"></i>Runner</span><span><i class="lg-dot amber"></i>Data Node (+N)</span><span><i class="lg-dot green"></i>Extraction</span><span><i class="lg-dot danger"></i>Guard & Patrol</span><span><i class="lg-dot steel"></i>Camera / Doorway</span><span class="bp-tip">Press Tab or Esc to resume</span></div>`;
+  }
+
+  sectorMarkup() {
+    const tac = this.playTactical;
+    return `<div class="sector-top-row"><p class="lead" style="margin:0">Six curated facilities with identical mob density for Watch AI and Play, plus an unbounded seed generator.</p><div class="mode-switch" role="group" aria-label="Mission layout mode"><button type="button" data-action="layout-tactical" class="mode-pill ${tac ? 'active' : ''}">Tactical</button><button type="button" data-action="layout-v1" class="mode-pill ${!tac ? 'active' : ''}">v1 Benchmark</button></div></div><p class="muted-sm" style="margin:8px 0 16px">${tac ? '<strong>Tactical (Watch AI &amp; Play):</strong> Identical high-density patrols, alarm-dispatching cameras, and exact-quota terminals (zero redundant nodes) for both human and AI.' : '<strong>v1 Benchmark (Watch AI &amp; Play):</strong> Exact published GhostlineEnv-v1 evaluation contract — reproduces the recorded 3,000-episode benchmark runs bit-for-bit.'}</p><div class="sector-grid">${MAPS.map((map) => {
+      const spec = TIERS[map.tier];
+      const tSpec = TACTICAL_SPECS[map.tier];
+      const cams = tac ? tSpec.cameras : spec.cameras;
+      const guards = tac ? tSpec.guards : spec.guards;
+      const brief = tac && map.tier === 1
+        ? 'Light tactical intro: two guards, two sweeping cameras, exact quota.'
+        : tac && map.tier === 2
+          ? 'Corridor patrols and sweeping cameras. Pulse blinds electronics for five seconds.'
+          : sentence(map.brief);
+      return `<article class="sector-card"><div class="sector-preview-wrap"><canvas data-preview="${map.id}" width="320" height="176" aria-label="${escape(mapTitle(map))} preview"></canvas><span class="sector-pill">LEVEL ${map.tier} · ${spec.name.toUpperCase()}</span><span class="sector-record">${tac ? `${guards}G · ${cams}C` : `AI ${map.record.seconds.toFixed(1)}s`}</span></div><div class="sector-body"><div class="sector-title-row"><h3>${escape(mapTitle(map))}</h3><span class="mono-dim">#${map.seed.toLocaleString()}</span></div><p>${escape(brief)}</p><div class="sector-specs"><span>Quota ${spec.quota}</span><span>·</span><span>${cams} Cam</span><span>·</span><span>${guards} Guard</span><span>·</span><span>${clock(spec.missionSeconds)}</span></div><div class="sector-actions">${btn(`watch:${map.id}`, 'Watch AI', 'play', 'btn-sm-primary')}${btn(`play:${map.id}`, 'Play', 'hand', 'btn-sm-secondary')}</div></div></article>`;
+    }).join('')}</div><section class="random-box"><div><h3>Procedural Contract Generator</h3><p>Test the policy or yourself on an unseen facility seed. The neural network is not guaranteed to succeed on arbitrary seeds.</p></div><div class="random-controls"><label><span>Level</span><select id="random-level">${MAPS.map((m) => `<option value="${m.tier}" ${m.tier === 5 ? 'selected' : ''}>L${m.tier} · ${TIERS[m.tier].name}</option>`).join('')}</select></label><label><span>Seed (optional)</span><input id="random-seed" type="number" min="0" max="2147483647" placeholder="Random"></label><div class="random-btns">${btn('random-watch', 'Watch AI', 'play', 'btn-sm-primary')}${btn('random-play', 'Play', 'hand', 'btn-sm-secondary')}</div></div></section>`;
+  }
+
+  researchMarkup() {
+    const bars = MAPS.map((m, i) => {
+      const y = 18 + i * 32;
+      const w = (RATES[i] / 100) * 246;
+      const xLo = (LO_CI[i] / 100) * 246;
+      const xHi = (HI_CI[i] / 100) * 246;
+      return `<text x="0" y="${y + 11}" fill="#B4BCC9" font-size="11" font-family="JetBrains Mono,monospace">L${m.tier} ${TIERS[m.tier].name}</text><rect x="136" y="${y + 1}" width="246" height="12" rx="2" fill="#181D27"/><rect x="136" y="${y + 1}" width="${w.toFixed(1)}" height="12" rx="2" fill="#78B7D8" opacity="0.85"/><line x1="${(136 + xLo).toFixed(1)}" y1="${y + 7}" x2="${(136 + xHi).toFixed(1)}" y2="${y + 7}" stroke="#ECEEF2" stroke-width="1.6"/><line x1="${(136 + xLo).toFixed(1)}" y1="${y + 3}" x2="${(136 + xLo).toFixed(1)}" y2="${y + 11}" stroke="#ECEEF2" stroke-width="1.4"/><line x1="${(136 + xHi).toFixed(1)}" y1="${y + 3}" x2="${(136 + xHi).toFixed(1)}" y2="${y + 11}" stroke="#ECEEF2" stroke-width="1.4"/><text x="394" y="${y + 11}" fill="#ECEEF2" font-size="11" font-weight="600" font-family="JetBrains Mono,monospace">${RATES[i].toFixed(1)}%</text><text x="448" y="${y + 11}" fill="#7C8594" font-size="10.5" font-family="JetBrains Mono,monospace">${MEDIANS[i].toFixed(1)}s</text>`;
+    }).join('');
+
+    return `<div class="research-hero"><p class="lead">One deterministic stealth simulation. Identical rules and player-equivalent observations for humans and a 1.45M-parameter recurrent neural policy.</p></div><section class="arch-box"><h3>Network Architecture (1,452,839 FP32 Parameters · 10 Hz Decision Loop)</h3><svg class="arch-svg" viewBox="0 0 904 156" role="img" aria-label="Neural policy architecture schematic"><g fill="#151921" stroke="rgba(255,255,255,0.14)" stroke-width="1"><rect x="8" y="10" width="194" height="30" rx="4"/><rect x="8" y="48" width="194" height="30" rx="4"/><rect x="8" y="86" width="194" height="30" rx="4"/><rect x="8" y="124" width="194" height="24" rx="4"/><rect x="244" y="18" width="144" height="36" rx="4"/><rect x="244" y="64" width="144" height="36" rx="4"/><rect x="244" y="110" width="144" height="32" rx="4"/><rect x="434" y="46" width="120" height="64" rx="4" stroke="#78B7D8"/><rect x="598" y="40" width="136" height="76" rx="4" stroke="#DFAA48"/><rect x="776" y="22" width="118" height="44" rx="4" stroke="#4EBE86"/><rect x="776" y="88" width="118" height="44" rx="4"/></g><g fill="#ECEEF2" font-size="10.2" font-family="JetBrains Mono,monospace"><text x="20" y="29">Local Grid 8×15×15</text><text x="20" y="67">Targets 5×10 + Mask</text><text x="20" y="105">Entities 12×13 + Mask</text><text x="20" y="140">Ego 24 + Obj 8 + Rays 24×3</text><text x="258" y="40">3-Layer ConvNet</text><text x="258" y="86">Masked Attention</text><text x="258" y="130">Feature MLP</text><text x="448" y="75">Concat +</text><text x="448" y="91">LayerNorm</text><text x="620" y="73">GRU-384</text><text x="612" y="90" fill="#DFAA48">Recurrent Mem</text><text x="790" y="41">Actor Head</text><text x="790" y="56" fill="#4EBE86">36 Actions</text><text x="790" y="107">Critic Head</text><text x="790" y="122" fill="#9AA3B2">Scalar V(s)</text></g><g stroke="rgba(255,255,255,0.28)" stroke-width="1.2" fill="none"><path d="M202 25h42M202 63h20v19h22M202 101h20V82h22M202 136h42M388 36h22v42h24M388 82h46M388 126h22V78h24M554 78h44M734 66h20V44h22M734 90h20v20h22"/></g></svg></section><div class="research-grid"><section><h3>Held-Out Evaluation (3,000 Missions · 500 / Level)</h3><p class="muted-sm">Exact escape rates with Wilson 95% confidence intervals and median extraction time across unseen test seeds.</p><svg class="bench-svg" viewBox="0 0 502 218" role="img" aria-label="Escape rates across Levels 1 to 6 with 95 percent confidence intervals"><text x="136" y="11" fill="#7C8594" font-size="9.5" font-family="JetBrains Mono,monospace">0%</text><text x="252" y="11" fill="#7C8594" font-size="9.5" font-family="JetBrains Mono,monospace">50%</text><text x="360" y="11" fill="#7C8594" font-size="9.5" font-family="JetBrains Mono,monospace">100%</text><text x="394" y="11" fill="#7C8594" font-size="9.5" font-family="JetBrains Mono,monospace">RATE</text><text x="448" y="11" fill="#7C8594" font-size="9.5" font-family="JetBrains Mono,monospace">MED</text>${bars}</svg></section><section><h3>Training Lineage & Scientific Honesty</h3><p>Trained via player-equivalent scripted-teacher behavior cloning, four Dataset Aggregation (DAgger) recovery rounds, and low-learning-rate consolidation.</p><p><strong>Rejected PPO Pilot:</strong> A Proximal Policy Optimization fine-tuning run degraded validation escape rates and was transparently rejected rather than cherry-picked. The released checkpoint retains the verified BC + DAgger weights.</p><p><strong>Bit-Exact Browser Parity:</strong> This site runs a dependency-free JS port of numpy PCG64, CPython 3.13 math, simulation physics, observations, and the unchanged FP32 ONNX weights — verified across 720 levels and 6,256/6,256 exact policy actions.</p><p class="muted-sm"><strong>Limits:</strong> Escape rate measures extraction, not stealth perfection. Routes are not proven optimal, no matched human study supports a superhuman claim, and archived artifacts do not support full from-scratch retraining.</p></section></div><div class="evidence-links"><a href="${REPO}/blob/main/models/model-card.md" target="_blank" rel="noopener">${icon('link')} Model Card</a><a href="${REPO}/blob/main/benchmarks/neural/champion-final-8m-500.json" target="_blank" rel="noopener">${icon('link')} 3,000-Episode Audit JSON</a><a href="${REPO}/blob/main/benchmarks/neural/ppo-pilot-rejected.json" target="_blank" rel="noopener">${icon('link')} Rejected PPO Pilot</a><a href="${REPO}/blob/main/wiki/training.md" target="_blank" rel="noopener">${icon('link')} Training Notes</a></div><div class="panel-actions">${btn('watch', 'Watch AI Run', 'play', 'btn-primary')}${btn('close-panel', 'Close', null, 'btn-secondary')}</div>`;
+  }
+
+  loadingMarkup() {
+    return `<p class="lead">Downloading unchanged 5.8 MB FP32 weights directly to your browser’s Web Worker. Zero server inference.</p><div class="loading-track"><div class="loading-bar-outer"><div id="policy-progress-fill" class="loading-bar-fill"></div></div><div class="loading-meta"><span id="policy-state" role="status">Connecting…</span><span id="policy-progress-label" class="mono-dim">0%</span></div></div><p class="danger-note" id="policy-error" hidden></p><div class="panel-actions">${btn('retry', 'Retry Download', 'restart', 'btn-primary', 'id="retry-button" hidden')}${btn('cancel-loading', this.panel.params.takeover ? 'Keep Playing' : 'Play Yourself Instead', 'hand', 'btn-secondary', 'data-focus')}${btn('menu', 'Return to Title', 'back', 'btn-ghost')}</div>`;
+  }
+
+  pauseMarkup() {
+    return `<p class="lead">Simulation clock suspended.</p><div class="pause-grid">${btn('resume', 'Resume Mission', 'play', 'btn-primary', 'data-focus')}${btn('restart', 'Restart Mission', 'restart', 'btn-secondary')}${btn('help', 'Controls & Mechanics', 'hand', 'btn-secondary')}${btn('settings', 'Studio Settings', 'gear', 'btn-secondary')}${btn('sectors', 'Switch Sector', 'grid', 'btn-secondary')}${btn('menu', 'Return to Title', 'back', 'btn-ghost')}</div>`;
+  }
+
+  helpMarkup() {
+    return `<div class="controls-grid"><div class="ctrl-item"><kbd>W A S D / Arrows</kbd><span>8-direction tactical movement</span></div><div class="ctrl-item"><kbd>Shift</kbd><span>Dash — fast burst, generates guard-audible noise</span></div><div class="ctrl-item"><kbd>Space / E</kbd><span>Disruption Pulse — blinds cameras & jams radios (5s)</span></div><div class="ctrl-item"><kbd>Tab</kbd><span>Open / close Full Facility Blueprint Map</span></div><div class="ctrl-item"><kbd>T</kbd><span>Switch seamlessly between Manual & AI Policy</span></div><div class="ctrl-item"><kbd>G</kbd><span>Toggle live AI Ghost Race hologram (during Play)</span></div><div class="ctrl-item"><kbd>V / O</kbd><span>AI Watch only: 24-Ray LiDAR &amp; strict Agent Sight</span></div><div class="ctrl-item"><kbd>I</kbd><span>Toggle 60 FPS Neural Policy Inspector sidebar</span></div><div class="ctrl-item"><kbd>Scroll</kbd><span>Adjust tactical camera zoom</span></div><div class="ctrl-item"><kbd>R / Esc</kbd><span>Quick restart / Pause</span></div></div><p class="muted-sm" style="margin-top:16px">Step inside any amber terminal ring to download automatically. Once quota is secured, reach the green extraction pad before integrity or time runs out.</p><div class="panel-actions">${btn('close-panel', 'Back to Mission', 'play', 'btn-primary', 'data-focus')}</div>`;
+  }
+
+  settingsMarkup() {
+    const s = this.app.store.settings;
+    const toggle = (key, label, detail) => `<label class="setting-row"><span><strong>${label}</strong><small>${detail}</small></span><input type="checkbox" data-setting="${key}" ${s[key] ? 'checked' : ''}></label>`;
+    return `<div class="settings-list">${toggle('sound', 'Audio', 'Synthesised WebAudio espionage soundscape and effects.')}<label class="setting-row"><span><strong>Effects Volume</strong><small>Footsteps, terminal telemetry, EMP pulse, alerts</small></span><input type="range" min="0" max="1" step="0.05" value="${s.sfx}" data-setting="sfx" aria-label="Effects volume"></label><label class="setting-row"><span><strong>Ambient Score Volume</strong><small>Adaptive intensity pulse</small></span><input type="range" min="0" max="1" step="0.05" value="${s.music}" data-setting="music" aria-label="Music volume"></label>${toggle('vision', '24-Ray LiDAR Overlay', 'Render the policy’s 24 distance/danger sensor rays and waypoint in-world.')}${toggle('agentSightOnly', 'Agent Sight Only Mode', 'Strictly mask entities outside live analytic line-of-sight.')}${toggle('ghost', 'AI Ghost Racing', 'Display a live translucent hologram of the trained policy on your seed.')}${toggle('shake', 'Impact Camera Shake', 'Subtle recoil on EMP pulse and damage.')}${toggle('reducedMotion', 'Reduced Motion', 'Disable camera shake, floating animations, and ambient motes.')}</div><div class="panel-actions">${btn('close-panel', 'Done', null, 'btn-primary', 'data-focus')}</div>`;
+  }
+
+  resultsMarkup() {
+    const result = this.game.debrief;
+    const comparison = humanComparison(result, this.game.map);
+    const ghost = this.game.ghost;
+    const who = result.controller === 'agent' ? 'AI Policy Run' : result.controller === 'hybrid' ? 'Human + AI Mixed Run' : result.tactical ? 'Tactical Play Run' : 'Human Run (v1 Contract)';
+    const compareText = comparison
+      ? `${Math.abs(comparison.delta) < 0.05 ? 'Matched the AI reference time to 0.1s' : comparison.delta < 0 ? `Beat the AI reference by ${(-comparison.delta).toFixed(1)}s` : `AI reference was ${comparison.delta.toFixed(1)}s faster`} on identical Level ${result.tier} seed #${result.seed.toLocaleString()} (AI: ${comparison.referenceSeconds.toFixed(1)}s).`
+      : result.tactical && result.controller === 'human' && result.success && ghost?.success
+        ? `${result.durationSeconds < ghost.durationSeconds ? `Beat the live AI Ghost by ${(ghost.durationSeconds - result.durationSeconds).toFixed(1)}s` : `AI Ghost was ${(result.durationSeconds - ghost.durationSeconds).toFixed(1)}s faster`} on this exact Tactical layout (AI Ghost: ${ghost.durationSeconds.toFixed(1)}s).`
+        : result.controller === 'hybrid'
+          ? 'Control switched mid-mission. Mixed runs are excluded from head-to-head benchmarks and personal bests.'
+          : result.controller === 'agent'
+            ? 'Try this exact verified benchmark contract yourself — or enable AI Ghost [G] to race head-to-head.'
+            : result.tactical
+              ? 'Tactical Play layout (exact-quota terminals, dense patrols). Toggle AI Ghost [G] to race the neural policy live on this layout, or pick v1 Benchmark in Sectors to race recorded benchmark times.'
+              : this.game.map.record
+                ? 'Complete a full extraction from start to finish to compare against the recorded AI reference.'
+                : 'Procedural contract — watch the AI attempt this exact seed or race its ghost live.';
+
+    return `<div class="result-meta">${who} · ${escape(mapTitle(this.game.map))} · Level ${result.tier} · Seed #${result.seed.toLocaleString()}</div><p class="lead ${result.success ? 'tone-green' : 'tone-danger'}">${result.success ? 'Quota secured and runner extracted.' : result.failReason === 'contract_expired' ? 'Contract clock expired before extraction.' : 'Runner integrity depleted.'}</p><div class="result-grid"><div><dl class="stat-cards"><div><dt>Duration</dt><dd>${result.durationSeconds.toFixed(1)}<span>s</span></dd></div><div><dt>Data Secured</dt><dd class="tone-amber">${result.data}<span>/${result.quota}</span></dd></div><div><dt>Detections</dt><dd>${result.detections}</dd></div><div><dt>Max Trace</dt><dd>${Math.round(result.maxTrace)}<span>%</span></dd></div><div><dt>Integrity Lost</dt><dd>${result.damage}</dd></div><div><dt>Pulses Used</dt><dd>${result.pulseUses}</dd></div></dl><p class="compare-note">${compareText}</p></div><figure class="route-card"><canvas id="route-map" width="420" height="256" aria-label="Mission route replay map"></canvas><figcaption>Facility trajectory · Steel: path · Amber: data · Crimson: detection · Violet: pulse</figcaption></figure></div><div class="panel-actions">${result.controller === 'agent' ? btn('watch-next', 'Watch Next Sector', 'play', 'btn-primary', 'data-focus') : btn('restart', 'Try Again', 'restart', 'btn-primary', 'data-focus')}${result.controller === 'agent' ? btn('race-ghost', 'Race AI Ghost', 'ghost', 'btn-secondary') : btn('watch-current', 'Watch AI', 'play', 'btn-secondary')}${result.controller === 'agent' ? btn('try-mission', 'Play Tactical', 'hand', 'btn-ghost') : ''}${btn('sectors', 'Other Sectors', 'grid', 'btn-ghost')}${btn('share', 'Share Mission', 'link', 'btn-ghost')}</div>`;
+  }
+
+  // ----------------------------------------------------------------- actions
   open(type, params = {}) {
     this.returnFocus = document.activeElement?.dataset?.action || null;
     this.returnPanel = this.panel?.type === 'pause' && (type === 'settings' || type === 'help') ? this.panel : null;
-    this.inspection = false;
     this.clearTouch();
     this.app.input.clear();
     this.panel = { type, params };
@@ -121,94 +292,83 @@ export class ArcadeShell {
     const target = this.returnFocus && this.root.querySelector(`[data-action="${this.returnFocus}"]`);
     if (target && !target.closest('[inert]')) target.focus({ preventScroll: true });
     else if (this.game) this.focusGame();
-    else this.root.querySelector('[data-action="watch"]')?.focus({ preventScroll: true });
   }
 
-  offerBriefing(takeover = false) {
-    if (!this.app.store.guidanceSeen) this.open('briefing', { takeover });
-    else this.focusGame();
+  focusGame() {
+    if (this.game && !this.blocking) this.app.screen.canvas.focus({ preventScroll: true });
   }
 
-  focusGame() { if (this.game && !this.blocking) this.app.screen.canvas.focus({ preventScroll: true }); }
-  clearRoute() { if (location.hash) history.replaceState(null, '', `${location.pathname}${location.search}`); }
-  route() { if (location.hash === '#research') this.open('research'); else if (this.panel?.type === 'research') this.close(); }
-
-  panelMarkup() {
-    const { type, params } = this.panel;
-    const large = ['sectors', 'research', 'results'].includes(type);
-    const contents = type === 'sectors' ? this.sectorMarkup() : type === 'research' ? this.researchMarkup() : type === 'settings' ? this.settingsMarkup() : type === 'results' ? this.resultsMarkup() : type === 'loading' ? this.loadingMarkup() : type === 'briefing' || type === 'help' ? this.briefingMarkup(params, type === 'help') : this.pauseMarkup();
-    const headings = { sectors: 'Choose your facility', research: 'How the AI works', settings: 'Settings', results: this.game?.debrief?.success ? 'Mission complete' : 'Mission ended', loading: 'Preparing the AI', briefing: params.takeover ? 'You have the controls' : 'Your mission briefing', help: 'How to play', pause: 'Mission paused' };
-    return `<div class="panel-backdrop"><section class="sheet ${large ? 'sheet-wide' : ''} ${type === 'sectors' || type === 'research' ? 'browse-sheet' : ''}" role="dialog" aria-modal="true" aria-labelledby="panel-title"><header class="sheet-header"><h2 id="panel-title">${headings[type]}</h2>${type === 'loading' ? '' : button('close-panel', 'Close', 'close', 'icon-button', 'aria-label="Close panel"')}</header><div class="sheet-content">${contents}</div></section></div>`;
+  clearRoute() {
+    if (location.hash) history.replaceState(null, '', `${location.pathname}${location.search}`);
   }
 
-  sectorMarkup() {
-    return `<p class="lead">Six facilities. Six kinds of trouble. Watch the agent or take a mission yourself.</p><div class="sector-grid">${MAPS.map((map) => `<article class="sector" style="--sector-color:${THEMES[map.theme].accent}"><canvas data-preview="${map.id}" width="320" height="180" aria-label="${escape(name(map))} facility preview"></canvas><div class="sector-description"><span class="sector-level">Level ${map.tier} · ${TIERS[map.tier].name}</span><h3>${name(map)}</h3><p>${escape(sentence(map.brief))}</p><div class="sector-actions">${button(`watch:${map.id}`, 'Watch', 'robot', 'ai')}${button(`play:${map.id}`, 'Play', 'hand', 'human')}</div></div></article>`).join('')}</div><section class="random-facility"><div><h3>Random facility</h3><p>A fresh training-range seed. The AI can fail here.</p></div><label>Security level<select id="random-level">${MAPS.map((map) => `<option value="${map.tier}">${map.tier} · ${TIERS[map.tier].name}</option>`).join('')}</select></label><div class="random-actions">${button('random-watch', 'Watch', 'robot', 'ai')}${button('random-play', 'Play', 'hand', 'human')}</div></section>`;
+  route() {
+    if (location.hash === '#research') this.open('research');
+    else if (this.panel?.type === 'research') this.close();
   }
 
-  briefingMarkup(params, help) {
-    const touch = this.app.input.touchMode;
-    return `<p class="lead">Steal ${this.game?.session.sim.level.quota || 'the required'} data, then reach the green extraction relay. The mission clock is paused.</p><ol class="briefing-steps"><li><strong>Move</strong><span>${touch ? 'Use the visible stick on the left.' : 'Use WASD or the arrow keys.'} You have three integrity points.</span></li><li><strong class="data-tone">Link the data</strong><span>Enter an amber terminal ring. The download starts automatically; stay inside until it finishes.</span></li><li><strong>Stay out of sight</strong><span>Security raises your trace. Leave vision cones and move behind walls to recover.</span></li><li><strong>Dash and disrupt</strong><span>${touch ? 'Hold Dash' : 'Hold Shift'} to move faster, but make noise. ${touch ? 'Use Pulse' : 'Press Space'} to disrupt nearby electronics when you have charges.</span></li><li><strong class="success-tone">Extract</strong><span>When the data quota is met, the green relay opens. Reach it before time or integrity runs out.</span></li></ol><p class="muted">${params.takeover ? 'You are continuing the same mission. This run will be labeled Human + AI.' : 'Context hints stay visible during your first run. You can hide them at any time.'}</p><div class="panel-actions">${button('start-play', help ? 'Resume mission' : 'Ready — let’s play', 'play', 'primary human', 'data-focus')}${!help ? button('start-play', 'Skip briefing', null, 'quiet') : ''}</div>`;
+  toggleSetting(key) {
+    const next = !this.app.store.settings[key];
+    this.app.store.set(key, next);
+    this.app.applySettings();
+    this.refreshControls();
   }
 
-  loadingMarkup() {
-    return `<p class="lead">The trained policy runs on your device. Downloading its unchanged 5.8 MB weights.</p><div class="loading-track"><progress id="policy-progress" max="1" value="0" aria-label="AI policy download"></progress><span id="policy-progress-label">Starting download…</span></div><p id="policy-state" role="status">Preparing the neural network.</p><p class="muted" id="policy-error" hidden>The AI could not start. You can retry or play this facility yourself.</p><div class="panel-actions">${button('retry', 'Retry download', 'next', 'primary ai', 'id="retry-button" hidden')}${button('cancel-loading', this.panel.params.takeover ? 'Keep playing' : 'Play instead', 'hand', 'human', 'data-focus')}${button('menu', 'Back to menu', 'back', 'quiet')}</div>`;
-  }
-
-  pauseMarkup() {
-    return `<p class="lead">Take a breath. Simulation time is stopped.</p><div class="pause-actions">${button('resume', 'Resume mission', 'play', 'primary human', 'data-focus')}${button('help', 'Controls & objective', 'hand')}${button('settings', 'Settings', 'gear')}${button('restart', 'Restart this mission', 'next')}${button('sectors', 'Choose another sector', 'grid')}${button('menu', 'Return to title', 'back', 'quiet')}</div>`;
-  }
-
-  settingsMarkup() {
-    const s = this.app.store.settings;
-    const toggle = (key, label, detail) => `<label class="setting-row"><span><strong>${label}</strong><small>${detail}</small></span><input type="checkbox" data-setting="${key}" ${s[key] ? 'checked' : ''}></label>`;
-    return `<div class="settings-list">${toggle('sound', 'Sound', 'Music and effects begin only after you interact.')}<label class="setting-row"><span>Effects volume</span><input type="range" min="0" max="1" step="0.1" value="${s.sfx}" data-setting="sfx" aria-label="Effects volume"></label><label class="setting-row"><span>Music volume</span><input type="range" min="0" max="1" step="0.1" value="${s.music}" data-setting="music" aria-label="Music volume"></label>${toggle('reducedMotion', 'Reduced motion', 'Remove screen shake and animated accents.')}${toggle('shake', 'Screen shake', 'Small impact effects during a mission.')}${toggle('crt', 'CRT scanlines', 'Optional retro display texture.')}${toggle('vision', 'AI vision overlay', 'Show the policy’s observation while Inspect AI is open.')}</div><div class="panel-actions">${button('close-panel', 'Done', 'back', 'primary human')}</div>`;
-  }
-
-  researchMarkup() {
-    return `<div class="research-intro"><p class="lead">One stealth game. The same rules and information for you and the neural policy.</p><p>The released runner chooses among 36 movement, dash, and pulse combinations ten times a second. Its local map, sensor rays, terminal information, and tracked security observations represent information available to a human player.</p></div><div class="research-columns"><section><h3>What the network does</h3><p>A convolution reads the local map. Attention pools observed targets and threats. A recurrent layer with 384 memory units carries information between decisions.</p><p>Inspect AI shows these observations and measured network outputs during a run. Action probabilities and value estimates are model outputs, rather than a transcript of its reasoning.</p><h3>How it learned</h3><p>Behavior cloning from a player-equivalent scripted teacher, four Dataset Aggregation recovery rounds, and a final consolidation stage. The released policy does not claim improvement from reinforcement learning: a Proximal Policy Optimization pilot performed worse and was rejected.</p></section><section><h3>What was measured</h3><p>3,000 held-out missions: 500 at each security level. The six showcase facilities are selected validation examples.</p><div class="table-scroll"><table><caption>Successful escapes and Wilson 95% intervals</caption><thead><tr><th scope="col">Level</th><th scope="col">Escapes</th><th scope="col">95% interval</th></tr></thead><tbody>${MAPS.map((map, i) => `<tr><th scope="row">${map.tier} · ${TIERS[map.tier].name}</th><td>${RATES[i].toFixed(1)}%</td><td>${INTERVALS[i]}%</td></tr>`).join('')}</tbody></table></div></section></div><section class="research-limits"><h3>What the result does not establish</h3><p>The policy often extracts with high trace. Its routes are not proven optimal, there is no matched human study supporting a superhuman claim, and the archived training artifacts do not support complete reproduction from scratch.</p></section><div class="evidence-links"><a href="${REPO}/blob/main/models/model-card.md" target="_blank" rel="noopener">Model card ${icon('link')}</a><a href="${REPO}/blob/main/benchmarks/neural/champion-final-8m-500.json" target="_blank" rel="noopener">Evaluation report ${icon('link')}</a><a href="${REPO}/blob/main/wiki/training.md" target="_blank" rel="noopener">Training & limitations ${icon('link')}</a></div><div class="panel-actions">${button('watch', 'Watch the AI', 'robot', 'primary ai')}</div>`;
-  }
-
-  resultsMarkup() {
-    const result = this.game.debrief;
-    const comparison = humanComparison(result, this.game.map);
-    const who = result.controller === 'agent' ? 'AI run' : result.controller === 'hybrid' ? 'Human + AI run' : 'Your run';
-    const compare = comparison ? `<p class="comparison">${Math.abs(comparison.delta) < 0.05 ? `Your time matched the AI reference to a tenth of a second` : comparison.delta < 0 ? `You finished ${(-comparison.delta).toFixed(1)} seconds faster` : `The AI reference was ${comparison.delta.toFixed(1)} seconds faster`}. Same level and seed; selected AI reference: ${comparison.referenceSeconds.toFixed(1)} seconds.</p>` : result.controller === 'hybrid' ? '<p class="comparison">Control changed during this mission. Mixed runs are excluded from human/AI comparisons and personal bests.</p>' : result.controller === 'agent' ? '<p class="comparison">Now try this exact facility from the beginning. The rules and information stay the same.</p>' : this.game.map.record ? '<p class="comparison">Complete this mission from the beginning to compare it with its AI reference.</p>' : '<p class="comparison">This generated facility has no recorded AI reference. You can watch the policy try the same mission.</p>';
-    return `<p class="result-identity">${who} · ${escape(name(this.game.map))} · Level ${result.tier} · Seed ${result.seed}</p><p class="lead ${result.success ? 'success-tone' : 'danger-tone'}">${result.success ? 'Data secured. Runner extracted.' : result.failReason === 'contract_expired' ? 'The mission clock ran out.' : 'The runner lost its integrity.'}</p><div class="result-layout"><div><dl class="result-stats"><div><dt>Mission time</dt><dd>${result.durationSeconds.toFixed(1)}<span> s</span></dd></div><div><dt>Data collected</dt><dd class="data-tone">${result.data} / ${result.quota}</dd></div><div><dt>Detections</dt><dd>${result.detections}</dd></div><div><dt>Damage</dt><dd>${result.damage}</dd></div></dl><details><summary>More mission details</summary><dl class="detail-stats"><div><dt>Maximum trace</dt><dd>${Math.round(result.maxTrace)}%</dd></div><div><dt>Pulses used</dt><dd>${result.pulseUses}</dd></div><div><dt>Score</dt><dd>${result.score}</dd></div></dl><p>Success measures extraction. A successful mission can still be noisy.</p></details></div><figure class="route-figure"><canvas id="route-map" width="360" height="230" aria-label="Runner route with data, detection and pulse events"></canvas><figcaption>Route through the facility. Amber: data. Red: detection or damage. Purple: pulse.</figcaption></figure></div>${compare}<div class="panel-actions">${result.controller === 'agent' ? button('try-mission', 'Try this mission', 'hand', 'primary human', 'data-focus') : button('restart', 'Try again', 'next', 'primary human', 'data-focus')}${button('watch-current', 'Watch AI', 'robot', 'ai')}${button('sectors', 'Other facilities', 'grid', 'quiet')}${button('share', 'Share mission', 'link', 'quiet')}</div>`;
-  }
-
-  inspectionMarkup() {
-    return `<aside class="inspection" id="ai-inspection" role="${this.phone ? 'dialog' : 'complementary'}" ${this.phone ? 'aria-modal="true"' : ''} aria-labelledby="inspection-title"><header><h2 id="inspection-title">Inspect AI</h2>${button('inspect', 'Close inspection', 'close', 'icon-button', 'aria-label="Close inspection" data-focus')}</header><p>The policy’s actual observation and network outputs.</p><figure><canvas id="observation-map" width="225" height="225" aria-label="15 by 15 local observation: runner, walls, terminals, extraction and danger"></canvas><figcaption>Local map · amber data · green extraction · red danger</figcaption></figure><h3>Current action</h3><p id="network-action">Waiting for an AI decision.</p><p class="muted" id="network-latency"></p><details><summary>Action probabilities & memory</summary><div class="probability-bars" id="probabilities"></div><p id="network-value"></p><canvas id="network-memory" width="192" height="128" aria-label="384 recurrent memory values"></canvas><p class="muted">Color shows the sign and strength of each memory value. These values are not a readable explanation.</p></details><label class="inspection-toggle"><input type="checkbox" data-setting="vision" ${this.app.store.settings.vision ? 'checked' : ''}>Overlay this observation on the facility</label>${button('research', 'Read the research', 'link', 'quiet')}</aside>`;
-  }
-
-  act(action, control) {
+  act(action) {
     const app = this.app;
     const scene = this.game;
-    if (action === 'watch') app.launch(MAPS.find((map) => map.id === SHOWCASE_ID), 'watch');
-    else if (action === 'play') app.launch(MAPS.find((map) => map.id === SHOWCASE_ID), 'play');
-    else if (action.startsWith('watch:') || action.startsWith('play:')) { const [mode, id] = action.split(':'); app.launch(MAPS.find((map) => map.id === id), mode); }
-    else if (action === 'random-watch' || action === 'random-play') app.launch(randomMap(Number(document.getElementById('random-level').value)), action.endsWith('watch') ? 'watch' : 'play');
-    else if (action === 'sectors' || action === 'settings' || action === 'help') this.open(action);
-    else if (action === 'research') { history.pushState(null, '', `${location.pathname}${location.search}#research`); this.open('research'); }
-    else if (action === 'close-panel') { if (this.panel.type === 'results') { app.go('title'); } else if (this.panel.type === 'research') { this.clearRoute(); this.close(); } else this.close(); }
-    else if (action === 'menu') { this.clearRoute(); app.go('title'); }
-    else if (action === 'pause') scene.pause();
-    else if (action === 'resume') scene.resume();
-    else if (action === 'start-play') { app.audio.unlock(); app.store.rememberGuidance(); scene.paused = false; this.returnPanel = null; this.close(); }
-    else if (action === 'take') { app.audio.unlock(); scene.toggleController(); }
-    else if (action === 'try-mission') app.launch(scene.map, 'play');
-    else if (action === 'watch-current') app.launch(scene.map, 'watch');
-    else if (action === 'restart') scene.restart();
-    else if (action === 'prev' || action === 'next') scene.switchMap(action === 'prev' ? -1 : 1);
-    else if (action === 'speed') scene.cycleSpeed();
+    if (action === 'watch') app.launch(MAPS.find((m) => m.id === SHOWCASE_ID), 'watch', true, { tactical: this.playTactical });
+    else if (action === 'play') app.launch(MAPS.find((m) => m.id === PLAY_SHOWCASE_ID), 'play', true, { tactical: this.playTactical });
+    else if (action === 'watch-next' && scene) {
+      const idx = MAPS.findIndex((m) => m.id === scene.map.id);
+      const next = MAPS[((idx < 0 ? 0 : idx) + 1) % MAPS.length];
+      app.launch(next, 'watch', true, { tactical: scene.tactical });
+    }
+    else if (action === 'layout-tactical') { this.playTactical = true; this.render(); }
+    else if (action === 'layout-v1') { this.playTactical = false; this.render(); }
+    else if (action === 'toggle-map') {
+      if (this.panel?.type === 'map') this.close();
+      else if (scene) this.open('map');
+    } else if (action.startsWith('watch:') || action.startsWith('play:')) {
+      const [mode, id] = action.split(':');
+      app.launch(MAPS.find((m) => m.id === id), mode, true, { tactical: this.playTactical });
+    } else if (action === 'random-watch' || action === 'random-play') {
+      const tier = Number(document.getElementById('random-level')?.value || 5);
+      const rawSeed = document.getElementById('random-seed')?.value;
+      const seed = rawSeed !== '' && rawSeed != null ? Math.max(0, Math.min(2_147_483_647, Math.trunc(Number(rawSeed)))) : undefined;
+      const mode = action.endsWith('watch') ? 'watch' : 'play';
+      app.launch(randomMap(tier, seed), mode, true, { tactical: this.playTactical });
+    } else if (action === 'sectors' || action === 'settings' || action === 'help') this.open(action);
+    else if (action === 'research') {
+      history.pushState(null, '', `${location.pathname}${location.search}#research`);
+      this.open('research');
+    } else if (action === 'close-panel') {
+      if (this.panel?.type === 'results') app.go('title');
+      else if (this.panel?.type === 'research') { this.clearRoute(); this.close(); }
+      else this.close();
+    } else if (action === 'menu') { this.clearRoute(); app.go('title'); }
+    else if (action === 'pause') scene?.pause();
+    else if (action === 'resume') scene?.resume();
+    else if (action === 'take') { app.audio.unlock(); scene?.toggleController(); }
+    else if (action === 'try-mission') app.launch(scene.map, 'play', true, { tactical: scene.tactical });
+    else if (action === 'race-ghost') {
+      app.store.set('ghost', true);
+      app.launch(scene.map, 'play', true, { tactical: scene.tactical });
+    } else if (action === 'watch-current') app.launch(scene.map, 'watch', true, { tactical: scene.tactical });
+    else if (action === 'restart') scene?.restart();
+    else if (action === 'prev' || action === 'next') scene?.switchMap(action === 'prev' ? -1 : 1);
+    else if (action === 'speed') scene?.cycleSpeed();
     else if (action === 'inspect') this.toggleInspection();
+    else if (action === 'toggle-vision') this.toggleSetting('vision');
+    else if (action === 'toggle-sight') this.toggleSetting('agentSightOnly');
+    else if (action === 'toggle-ghost') scene?.toggleGhost();
     else if (action === 'sound') this.toggleSound();
     else if (action === 'fullscreen') this.fullscreen();
     else if (action === 'retry') {
-      if (scene.session.controller === 'agent' && scene.session.sim.elapsedTicks > 0) app.launch(scene.map, 'watch');
-      else app.loadPolicy(this.panel.params.takeover);
-    }
-    else if (action === 'cancel-loading') app.cancelLoading();
-    else if (action === 'dismiss-hints') { this.hintsHidden = true; this.refreshGame(); this.focusGame(); }
+      if (scene?.session.controller === 'agent' && scene.session.sim.elapsedTicks > 0) app.launch(scene.map, 'watch');
+      else app.loadPolicy(this.panel?.params?.takeover);
+    } else if (action === 'cancel-loading') app.cancelLoading();
+    else if (action === 'dismiss-hints') { this.hintsHidden = true; this.refreshGame(); }
     else if (action === 'share') this.share();
   }
 
@@ -218,58 +378,114 @@ export class ArcadeShell {
     this.app.store.set(control.dataset.setting, value);
     this.app.applySettings();
     if (control.dataset.setting === 'sound' && value) this.app.audio.unlock();
+    if (control.dataset.setting === 'ghost' && value && this.game?.session.controller === 'human') this.game.ensureGhost();
+    this.refreshControls();
   }
 
   toggleSound() {
-    this.app.audio.unlock(); this.app.store.set('sound', !this.app.store.settings.sound); this.app.applySettings();
-    const element = document.getElementById('sound-button');
-    const label = this.app.store.settings.sound ? 'Mute' : 'Sound on';
-    if (element) { element.innerHTML = `${icon(this.app.store.settings.sound ? 'sound' : 'mute')}<span>${label}</span>`; element.setAttribute('aria-label', label); }
-    this.focusGame();
+    this.app.audio.unlock();
+    const next = !this.app.store.settings.sound;
+    this.app.store.set('sound', next);
+    this.app.applySettings();
+    const el = document.getElementById('sound-button');
+    if (el) {
+      el.innerHTML = `${icon(next ? 'sound' : 'mute')}<span>${next ? 'Mute' : 'Unmute'}</span>`;
+      el.setAttribute('aria-label', next ? 'Mute' : 'Unmute');
+    }
   }
 
   toggleInspection() {
     this.clearTouch();
-    this.app.input.clear();
     this.inspection = !this.inspection;
-    if (this.inspection && this.phone) this.game.session.paused = true;
-    this.render();
-    if (!this.inspection) this.focusGame();
+    const el = document.getElementById('ai-inspection');
+    if (el) {
+      el.hidden = !this.inspection;
+      el.classList.toggle('open', this.inspection);
+    }
+    document.body.classList.toggle('inspecting', this.inspection);
+    this.syncLayout();
+    this.refreshControls();
+    if (this.inspection && this.phone && this.game) this.game.session.paused = true;
+    if (!this.inspection && this.game && !this.panel) this.game.session.paused = false;
   }
 
   keyboard(event) {
     if (event.key === 'Escape' && this.blocking) {
       event.preventDefault();
-      if (this.inspection) this.toggleInspection();
-      else if (this.panel.type === 'loading') this.app.cancelLoading();
-      else if (this.panel.type === 'results') this.app.go('title');
+      event.stopPropagation();
+      if (this.inspection && this.phone) this.toggleInspection();
+      else if (this.panel?.type === 'loading') this.app.cancelLoading();
+      else if (this.panel?.type === 'results') this.app.go('title');
       else this.act('close-panel');
+      this.app.input.clear();
+      return;
+    }
+    if (event.key === 'Tab' && this.panel?.type === 'map') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.close();
+      this.app.input.clear();
+      return;
     }
     if (event.key !== 'Tab' || !this.blocking) return;
     const container = this.inspection && this.phone ? this.root.querySelector('.inspection') : this.root.querySelector('.sheet');
-    const controls = [...container.querySelectorAll('button:not(:disabled):not([hidden]), a[href], input, select, summary')].filter((element) => element.getClientRects().length);
+    if (!container) return;
+    const controls = [...container.querySelectorAll('button:not(:disabled):not([hidden]), a[href], input, select, summary')].filter((e) => e.getClientRects().length);
     const first = controls[0];
     const last = controls[controls.length - 1];
     if (event.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
   }
 
+  refreshControls() {
+    const s = this.app.store.settings;
+    const scene = this.game;
+    const lidar = document.getElementById('btn-lidar');
+    if (lidar) lidar.classList.toggle('active', s.vision);
+    const sight = document.getElementById('btn-sight');
+    if (sight) sight.classList.toggle('active', s.agentSightOnly);
+    const ghost = document.getElementById('btn-ghost');
+    if (ghost) {
+      ghost.classList.toggle('active', Boolean(s.ghost));
+      const label = scene?.ghostLoading ? 'Ghost…' : 'Ghost';
+      const span = ghost.querySelector('span');
+      if (span && span.textContent !== label) span.textContent = label;
+    }
+    const insp = document.getElementById('btn-inspector');
+    if (insp) {
+      insp.classList.toggle('active', this.inspection);
+      insp.setAttribute('aria-expanded', String(this.inspection));
+    }
+    const speedBtn = document.getElementById('speed-button');
+    if (speedBtn && scene) {
+      const sp = `${scene.session.speed}×`;
+      const span = speedBtn.querySelector('span');
+      if (span && span.textContent !== sp) span.textContent = sp;
+    }
+  }
+
   refreshAgent() {
     if (this.panel?.type !== 'loading') return;
     const agent = this.app.agent;
     const failed = agent.state === 'failed';
-    const progress = document.getElementById('policy-progress');
-    if (progress) progress.value = agent.progress;
-    this.text('policy-progress-label', `${Math.round(agent.progress * 100)}% downloaded`);
-    this.text('policy-state', failed ? 'AI unavailable. Human play is ready.' : agent.progress >= 1 ? 'Download complete. Starting the policy…' : 'Downloading the AI policy…');
+    const pct = Math.round(agent.progress * 100);
+    const fill = document.getElementById('policy-progress-fill');
+    if (fill) fill.style.width = `${pct}%`;
+    this.text('policy-progress-label', `${pct}%`);
+    this.text('policy-state', failed ? 'Policy unavailable — manual play is ready.' : agent.progress >= 1 ? 'Initializing Web Worker…' : 'Downloading FP32 weights (5.8 MB)…');
     const retry = document.getElementById('retry-button');
     if (retry) retry.hidden = !failed;
-    if (retry && this.game.session.sim.elapsedTicks > 0 && this.game.session.controller === 'agent') { retry.querySelector('span').textContent = 'Restart AI run'; retry.setAttribute('aria-label', 'Restart AI run'); }
     const error = document.getElementById('policy-error');
-    if (error) { error.hidden = !failed; if (failed) error.textContent = `${agent.error} You can retry or play this facility yourself.`; }
+    if (error) {
+      error.hidden = !failed;
+      if (failed) error.textContent = `${agent.error}`;
+    }
   }
 
-  text(id, value) { const element = document.getElementById(id); if (element && element.textContent !== String(value)) element.textContent = value; }
+  text(id, value) {
+    const element = document.getElementById(id);
+    if (element && element.textContent !== String(value)) element.textContent = value;
+  }
 
   refreshGame() {
     const scene = this.game;
@@ -277,33 +493,91 @@ export class ArcadeShell {
     const session = scene.session;
     const sim = session.sim;
     const watching = session.controller === 'agent';
-    this.text('goal', sim.quotaMet ? 'Extraction is open' : 'Steal the data quota');
-    this.text('quota-count', missionGoal(sim));
-    this.text('integrity', `${sim.integrity} / 3`);
-    this.text('trace', `${Math.round(sim.trace)}%`);
+
+    const qEl = document.getElementById('quota-count');
+    if (qEl) {
+      const qStr = sim.quotaMet ? 'EXTRACT' : `${sim.data} / ${sim.level.quota}`;
+      if (qEl.textContent !== qStr) qEl.textContent = qStr;
+      qEl.className = `hud-v ${sim.quotaMet ? 'tone-green' : 'tone-amber'}`;
+    }
+
+    const pips = document.getElementById('integrity-pips');
+    if (pips) {
+      const children = pips.children;
+      for (let i = 0; i < children.length; i++) children[i].classList.toggle('on', i < sim.integrity);
+    }
+
+    const traceEl = document.getElementById('trace');
+    if (traceEl) {
+      const tVal = `${Math.round(sim.trace)}%`;
+      if (traceEl.textContent !== tVal) traceEl.textContent = tVal;
+      traceEl.className = `hud-v ${sim.trace >= 70 ? 'tone-danger' : sim.trace >= 35 ? 'tone-amber' : ''}`;
+    }
+
     this.text('clock', clock(sim.remainingSeconds));
-    this.text('controller', watching ? 'AI playing' : session.runMode === 'hybrid' ? 'You · mixed run' : 'You are playing');
-    const badge = document.getElementById('controller');
-    if (badge) badge.dataset.mode = watching ? 'agent' : 'human';
+    this.text('elapsed-clock', `T+${sim.elapsedSeconds.toFixed(1)}s`);
+    const modeLabel = watching ? 'AI POLICY ACTIVE' : session.runMode === 'hybrid' ? 'MIXED RUN' : scene.tactical ? 'TACTICAL PLAY' : 'V1 BENCHMARK';
+    this.text('controller', modeLabel);
+    const dot = document.getElementById('mode-dot');
+    if (dot) dot.dataset.mode = watching ? 'agent' : 'human';
     this.text('cue', scene.cues.current.text);
-    this.text('speed-button', `${session.speed}× speed`);
-    document.getElementById('speed-button')?.setAttribute('aria-label', `${session.speed}× speed`);
+    this.text('equipment', `${Math.round(sim.dashEnergy)}% · ${sim.pulseCharges}`);
     this.text('dash-charge', `${Math.round(sim.dashEnergy)}%`);
-    this.text('pulse-charge', `${sim.pulseCharges} left`);
-    this.text('equipment', `Dash ${Math.round(sim.dashEnergy)}% · Pulse ${sim.pulseCharges}`);
-    const equipment = document.getElementById('equipment');
-    if (equipment) equipment.hidden = watching;
-    const pulse = this.root.querySelector('[data-touch="pulse"]');
-    if (pulse) pulse.disabled = sim.pulseCharges <= 0;
+    this.text('pulse-charge', `${sim.pulseCharges}`);
+
+    const pulseBtn = this.root.querySelector('[data-touch="pulse"]');
+    if (pulseBtn) pulseBtn.disabled = sim.pulseCharges <= 0;
+
     const hint = document.getElementById('play-hint');
-    if (hint) { hint.hidden = watching || Boolean(this.hintsHidden) || Boolean(scene.debrief) || this.blocking; this.text('hint-text', playHint(sim)); }
-    if (this.inspection) this.paintInspection();
+    if (hint) {
+      const showHint = !watching && !this.hintsHidden && !scene.debrief && !this.blocking && (!scene.hasMoved || sim.elapsedSeconds < 9);
+      hint.hidden = !showHint;
+      if (showHint) {
+        const touch = this.app.input.touchMode || window.innerWidth < 760;
+        const text = !scene.hasMoved
+          ? (touch ? 'Tap Map to inspect facility · Enter amber rings to collect data' : 'WASD move · Shift dash · Space pulse · Tab facility map · Collect all amber nodes')
+          : playHint(sim);
+        this.text('hint-text', text);
+      }
+    }
+
+    const aiStrip = document.getElementById('ai-live-strip');
+    if (aiStrip) {
+      aiStrip.hidden = !watching;
+      if (watching) {
+        const brain = session.brain;
+        const decoded = session.decoded;
+        const phase = decoded?.pulse ? 'EMP PULSE'
+          : sim.drones.length ? 'EVADE DRONE'
+          : sim.seenByGuard || sim.level.cameras.some((c) => c.detected) ? 'EVADE'
+          : sim.activeHack !== null ? 'LINKING'
+          : sim.quotaMet ? 'EXTRACT' : 'ACQUIRE';
+        const phaseEl = document.getElementById('ai-phase');
+        if (phaseEl) {
+          if (phaseEl.textContent !== phase) phaseEl.textContent = phase;
+          phaseEl.dataset.tone = phase === 'EMP PULSE' ? 'violet' : phase.startsWith('EVADE') ? 'danger' : phase === 'EXTRACT' ? 'green' : 'steel';
+        }
+        if (brain && decoded) {
+          const prob = brain.probabilities ? Math.round((brain.probabilities[brain.action] || 0) * 100) : 0;
+          const actStr = `${decoded.pulse ? 'PULSE+' : ''}${decoded.dash ? 'DASH ' : ''}${MOVE_TAG[decoded.move]} (${prob}%)`;
+          this.text('ai-action-chip', actStr);
+          this.text('ai-val-chip', `V(s) ${brain.value.toFixed(2)}`);
+        }
+        let minD = Infinity;
+        let kind = '';
+        for (const d of sim.drones) { const dist = Math.hypot(d.position[0] - sim.player[0], d.position[1] - sim.player[1]); if (dist < minD) { minD = dist; kind = 'DRONE'; } }
+        for (const g of sim.level.guards) { const dist = Math.hypot(g.position[0] - sim.player[0], g.position[1] - sim.player[1]); if (dist < minD) { minD = dist; kind = 'GUARD'; } }
+        for (const c of sim.level.cameras) { if (c.disabledFor > 0) continue; const dist = Math.hypot(c.position[0] - sim.player[0], c.position[1] - sim.player[1]); if (dist < minD) { minD = dist; kind = 'CAM'; } }
+        this.text('ai-threat-chip', minD < 360 ? `${kind} ${(minD / 32).toFixed(1)}m` : 'CLEAR');
+      }
+    }
+
     this.paintFacilityMap();
   }
 
   update(dt) {
     this.elapsed += dt;
-    if (this.elapsed < 0.1) return;
+    if (this.elapsed < 0.08) return;
     this.elapsed = 0;
     this.refreshGame();
     document.body.classList.toggle('touch-input', this.app.input.touchMode);
@@ -313,22 +587,26 @@ export class ArcadeShell {
     const blocked = this.blocking;
     this.root.querySelector('main')?.toggleAttribute('inert', blocked);
     this.app.screen.canvas.inert = blocked || !this.game;
-    if (this.inspection && this.phone && this.game) this.game.session.paused = true;
-    if (this.inspection) {
-      const panel = this.root.querySelector('.inspection');
-      panel?.setAttribute('role', this.phone ? 'dialog' : 'complementary');
-      if (this.phone) panel?.setAttribute('aria-modal', 'true'); else panel?.removeAttribute('aria-modal');
+    const panel = document.getElementById('ai-inspection');
+    if (panel) {
+      panel.setAttribute('role', this.phone ? 'dialog' : 'complementary');
+      if (this.phone && this.inspection) panel.setAttribute('aria-modal', 'true');
+      else panel.removeAttribute('aria-modal');
     }
   }
 
   viewInsets() {
-    const factor = this.app.screen.dpr / this.app.screen.scale;
-    if (!this.game) return { left: this.phone ? 0 : this.app.screen.width * 0.42, right: 0, top: this.phone ? this.app.screen.height * 0.36 : 0, bottom: 0 };
-    const header = this.root.querySelector('.mission-header');
-    const controls = this.root.querySelector('.mission-controls');
+    if (!this.game) {
+      return { left: this.phone ? 0 : Math.min(540, this.app.screen.width * 0.44), right: 0, top: 0, bottom: 0 };
+    }
+    const right = this.inspection && !this.phone ? 352 : 0;
     const touches = this.app.input.touchMode && this.game.session.controller === 'human';
-    const landscape = window.innerHeight < 500 && window.innerWidth > window.innerHeight;
-    return { left: 0, right: this.inspection && !this.phone ? 350 * factor : 0, top: ((header?.offsetHeight || 74) + (landscape ? 44 : 58)) * factor, bottom: ((controls?.offsetHeight || 72) + (touches ? landscape ? 100 : 130 : 0)) * factor };
+    return {
+      left: 0,
+      right,
+      top: this.phone ? 84 : 72,
+      bottom: this.phone ? (touches ? 186 : 108) : 84,
+    };
   }
 
   clearTouch() {
@@ -337,7 +615,7 @@ export class ArcadeShell {
     this.actionPointers = new Map();
     const knob = this.root.querySelector('.stick-knob');
     if (knob) knob.style.transform = 'translate(0,0)';
-    this.root.querySelectorAll('[data-touch]').forEach((element) => element.classList.remove('pressed'));
+    this.root.querySelectorAll('[data-touch]').forEach((e) => e.classList.remove('pressed'));
   }
 
   pointer(event, phase) {
@@ -356,22 +634,19 @@ export class ArcadeShell {
       const rect = target.getBoundingClientRect();
       const dx = event.clientX - rect.left - rect.width / 2;
       const dy = event.clientY - rect.top - rect.height / 2;
-      const distance = Math.hypot(dx, dy);
-      const scale = distance ? Math.min(1, 32 / distance) : 0;
+      const dist = Math.hypot(dx, dy);
+      const scale = dist ? Math.min(1, 34 / dist) : 0;
       this.touch.move = phase === 'up' ? 0 : moveFromVector(dx, dy, 12);
-      target.querySelector('.stick-knob').style.transform = phase === 'up' ? 'translate(0,0)' : `translate(${dx * scale}px,${dy * scale}px)`;
+      const knob = target.querySelector('.stick-knob');
+      if (knob) knob.style.transform = phase === 'up' ? 'translate(0,0)' : `translate(${dx * scale}px,${dy * scale}px)`;
       if (phase === 'up') this.stickPointer = null;
     }
-    if (phase === 'up') { this.actionPointers.delete(event.pointerId); target.classList.remove('pressed'); }
+    if (phase === 'up') {
+      this.actionPointers.delete(event.pointerId);
+      target.classList.remove('pressed');
+    }
     this.touch.dash = [...this.actionPointers.values()].includes('dash');
     this.touch.pulse = [...this.actionPointers.values()].includes('pulse');
-  }
-
-  logo(canvas) {
-    const size = logoSize(7);
-    canvas.width = size.width + 4;
-    canvas.height = size.height + 4;
-    drawLogo(canvas.getContext('2d'), 2, 2, 7, 1.1, { glitch: false, reducedMotion: true });
   }
 
   paintPreviews() {
@@ -379,10 +654,22 @@ export class ArcadeShell {
       const map = MAPS.find((m) => m.id === canvas.dataset.preview);
       let preview = this.previews.get(map.id);
       if (!preview) {
-        preview = document.createElement('canvas'); preview.width = 320; preview.height = 180;
-        const world = new WorldRenderer(); world.reducedMotion = true;
-        world.setSim(new Simulation(map.seed, map.tier), THEMES[map.theme]);
-        world.update(0, 320, 180); world.draw(preview.getContext('2d'), 320, 180);
+        preview = document.createElement('canvas');
+        preview.width = 320;
+        preview.height = 176;
+        const sim = new Simulation(map.seed, map.tier);
+        sim.explored.fill(1);
+        const world = new WorldRenderer();
+        world.reducedMotion = true;
+        world.userZoom = 1.05;
+        world.setSim(sim, THEMES[map.theme]);
+        const anchor = sim.level.terminals[Math.min(1, sim.level.terminals.length - 1)]?.position || [sim.level.worldWidth * 0.5, sim.level.worldHeight * 0.5];
+        const focus = [
+          Math.max(180, Math.min(sim.level.worldWidth - 180, anchor[0])),
+          Math.max(110, Math.min(sim.level.worldHeight - 110, anchor[1])),
+        ];
+        world.update(0, 320, 176, { focus });
+        world.draw(preview.getContext('2d'), 320, 176, { titleMode: true });
         this.previews.set(map.id, preview);
       }
       canvas.getContext('2d').drawImage(preview, 0, 0);
@@ -395,72 +682,291 @@ export class ArcadeShell {
     const ctx = canvas.getContext('2d');
     const session = this.game.session;
     const sim = session.sim;
-    const cell = Math.min((canvas.width - 20) / sim.width, (canvas.height - 20) / sim.height);
-    const ox = (canvas.width - sim.width * cell) / 2;
-    const oy = (canvas.height - sim.height * cell) / 2;
-    ctx.fillStyle = '#080b18'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (let y = 0; y < sim.height; y++) for (let x = 0; x < sim.width; x++) { ctx.fillStyle = sim.level.grid.cells[y * sim.width + x] === 1 ? '#3b405e' : '#141c2b'; ctx.fillRect(ox + x * cell, oy + y * cell, Math.ceil(cell), Math.ceil(cell)); }
-    const point = (p) => [ox + p[0] / 32 * cell, oy + p[1] / 32 * cell];
-    ctx.strokeStyle = '#6fe5ff'; ctx.lineWidth = 2; ctx.beginPath();
-    session.path.forEach((p, i) => { const [x, y] = point(p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke();
-    for (const marker of session.markers) { const [x, y] = point([marker.x, marker.y]); ctx.fillStyle = marker.kind === 'hack_complete' ? '#ffc23d' : marker.kind === 'pulse' ? '#c795ff' : '#ff6e83'; ctx.fillRect(Math.round(x) - 2, Math.round(y) - 2, 5, 5); }
+    const cell = Math.min((canvas.width - 24) / sim.width, (canvas.height - 24) / sim.height);
+    const ox = (canvas.width - sim.width * cell) * 0.5;
+    const oy = (canvas.height - sim.height * cell) * 0.5;
+    ctx.fillStyle = '#0A0D12';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    for (let y = 0; y < sim.height; y++) {
+      for (let x = 0; x < sim.width; x++) {
+        ctx.fillStyle = sim.level.grid.cells[y * sim.width + x] === 1 ? '#293140' : '#141922';
+        ctx.fillRect(ox + x * cell, oy + y * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+    const pt = (p) => [ox + (p[0] / 32) * cell, oy + (p[1] / 32) * cell];
+    ctx.strokeStyle = '#78B7D8';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    session.path.forEach((p, i) => {
+      const [x, y] = pt(p);
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    for (const marker of session.markers) {
+      const [x, y] = pt([marker.x, marker.y]);
+      ctx.fillStyle = marker.kind === 'hack_complete' ? '#DFAA48' : marker.kind === 'pulse' ? '#9D8CE0' : '#D94A5B';
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   paintFacilityMap() {
     const canvas = document.getElementById('facility-map');
-    if (!canvas) return;
-    const sim = this.game.session.sim;
+    if (canvas) this.renderBlueprint(canvas, false);
+  }
+
+  paintFullMap() {
+    const canvas = document.getElementById('full-blueprint');
+    if (canvas) this.renderBlueprint(canvas, true);
+  }
+
+  // Shared high-contrast architectural CAD facility map for both the live
+  // bottom-left HUD minimap and the expandable Full Facility Blueprint [Tab].
+  renderBlueprint(canvas, full) {
+    const scene = this.game;
+    if (!scene) return;
+    const sim = scene.session.sim;
     const ctx = canvas.getContext('2d');
-    const cell = Math.min((canvas.width - 8) / sim.width, (canvas.height - 8) / sim.height);
-    const ox = (canvas.width - sim.width * cell) / 2;
-    const oy = (canvas.height - sim.height * cell) / 2;
-    ctx.fillStyle = '#080914'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (let y = 0; y < sim.height; y++) for (let x = 0; x < sim.width; x++) {
-      const i = y * sim.width + x;
-      ctx.fillStyle = sim.level.grid.cells[i] === 1 ? '#424a70' : sim.explored[i] ? '#202d43' : '#111427';
-      ctx.fillRect(ox + x * cell, oy + y * cell, Math.ceil(cell), Math.ceil(cell));
+    const pad = full ? 28 : 14;
+    const cell = Math.min((canvas.width - pad * 2) / sim.width, (canvas.height - pad * 2) / sim.height);
+    const ox = (canvas.width - sim.width * cell) * 0.5;
+    const oy = (canvas.height - sim.height * cell) * 0.5;
+    const toPx = (pos) => [ox + (pos[0] / 32) * cell, oy + (pos[1] / 32) * cell];
+
+    ctx.fillStyle = '#0D131D';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle blueprint grid backdrop on full map
+    if (full) {
+      ctx.strokeStyle = 'rgba(126,184,224,0.05)';
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < canvas.width; gx += 24) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, canvas.height); ctx.stroke(); }
+      for (let gy = 0; gy < canvas.height; gy += 24) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(canvas.width, gy); ctx.stroke(); }
     }
-    const dot = (position, color, size) => {
-      ctx.fillStyle = color;
-      ctx.fillRect(Math.round(ox + position[0] / 32 * cell - size / 2), Math.round(oy + position[1] / 32 * cell - size / 2), size, size);
+
+    const roleFill = {
+      office: '#253145', lounge: '#273244', lab: '#20363E', server: '#1F2C48',
+      security: '#362A34', vault: '#363022', utility: '#282E38', corridor: '#1F2735', extraction: '#1C3B31',
     };
-    for (const terminal of sim.level.terminals) if (!terminal.completed) dot(terminal.position, '#ffd16a', 3);
-    dot(sim.level.extraction, sim.quotaMet ? '#7dffaa' : '#4c7668', 4);
-    dot(sim.player, '#6fe5ff', 4);
+
+    // Room floor fills (clear architectural readability even before exploring!)
+    for (const room of sim.level.rooms) {
+      ctx.fillStyle = roleFill[room.role] || '#232C3B';
+      ctx.fillRect(
+        ox + (room.x + 1) * cell,
+        oy + (room.y + 1) * cell,
+        (room.width - 2) * cell,
+        (room.height - 2) * cell,
+      );
+    }
+
+    // Tile-level explored highlight, walls, doors, and blocking fixtures
+    for (let y = 0; y < sim.height; y++) {
+      for (let x = 0; x < sim.width; x++) {
+        const i = y * sim.width + x;
+        const t = sim.level.grid.cells[i];
+        const px = ox + x * cell;
+        const py = oy + y * cell;
+        if (t === TILE_WALL) {
+          ctx.fillStyle = '#4B5B76';
+          ctx.fillRect(px, py, Math.ceil(cell), Math.ceil(cell));
+        } else if (t === TILE_DOOR) {
+          ctx.fillStyle = '#74B8DC';
+          ctx.fillRect(px + cell * 0.12, py + cell * 0.12, Math.max(2, cell * 0.76), Math.max(2, cell * 0.76));
+        } else {
+          if (!sim.explored[i]) {
+            ctx.fillStyle = 'rgba(8,12,18,0.38)';
+            ctx.fillRect(px, py, Math.ceil(cell), Math.ceil(cell));
+          }
+          if (full && sim.blocked[i]) {
+            ctx.fillStyle = 'rgba(13,18,27,0.72)';
+            ctx.fillRect(px + 1, py + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
+          }
+        }
+      }
+    }
+
+    // Room role labels on Full Blueprint
+    if (full) {
+      ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const room of sim.level.rooms) {
+        const cx = ox + (room.x + room.width * 0.5) * cell;
+        const cy = oy + (room.y + room.height * 0.5) * cell;
+        const label = room.roomId === 0 ? 'START · OFFICE' : room.role === 'extraction' ? 'EXTRACTION' : room.role.toUpperCase();
+        ctx.fillStyle = room.role === 'extraction' ? 'rgba(82,199,140,0.68)' : 'rgba(205,220,240,0.42)';
+        ctx.fillText(label, cx, cy);
+      }
+    }
+
+    // Runner explored breadcrumb trail on Full Blueprint
+    if (full && scene.session.path.length > 1) {
+      ctx.strokeStyle = 'rgba(134,191,224,0.52)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      scene.session.path.forEach((p, idx) => {
+        const [x, y] = toPx(p);
+        if (idx) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    // Cameras (sweeping wedge indicators)
+    for (const cam of sim.level.cameras) {
+      const [cx, cy] = toPx(cam.position);
+      const r = full ? cell * 3.4 : cell * 2.4;
+      ctx.fillStyle = cam.disabledFor > 0 ? 'rgba(157,140,224,0.22)' : cam.detected ? 'rgba(224,82,99,0.42)' : 'rgba(148,176,208,0.24)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, cam.angle - 0.55, cam.angle + 0.55);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = cam.disabledFor > 0 ? '#9D8CE0' : '#9EB8D4';
+      ctx.beginPath();
+      ctx.arc(cx, cy, full ? 3.5 : 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Guards & patrol routes
+    for (const g of sim.level.guards) {
+      const [gx, gy] = toPx(g.position);
+      if (full && g.patrol.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(224,82,99,0.34)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        g.patrol.forEach((pt, idx) => {
+          const [px, py] = toPx(pt);
+          if (idx) ctx.lineTo(px, py);
+          else ctx.moveTo(px, py);
+        });
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+      const col = g.mode === 4 ? '#E05263' : g.awareness > 0.05 ? '#E6B24C' : '#D96B78';
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(gx, gy, full ? 5 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = full ? 2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + Math.cos(g.facing) * (full ? 12 : 7), gy + Math.sin(g.facing) * (full ? 12 : 7));
+      ctx.stroke();
+    }
+
+    // Terminals (hide optional leftover ones once quotaMet)
+    for (const term of sim.level.terminals) {
+      if (!term.completed && sim.quotaMet) continue;
+      const [tx, ty] = toPx(term.position);
+      if (term.completed) {
+        ctx.fillStyle = 'rgba(82,199,140,0.55)';
+        ctx.beginPath();
+        ctx.arc(tx, ty, full ? 4.5 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#E6B24C';
+        ctx.strokeStyle = '#FFF0C2';
+        ctx.lineWidth = full ? 1.8 : 1.1;
+        const s = full ? 6.5 : 4.2;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - s);
+        ctx.lineTo(tx + s, ty);
+        ctx.lineTo(tx, ty + s);
+        ctx.lineTo(tx - s, ty);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        if (full) {
+          ctx.font = '700 10px "JetBrains Mono", ui-monospace, monospace';
+          ctx.fillStyle = '#FFE8A6';
+          ctx.textAlign = 'left';
+          ctx.fillText(`+${term.value}`, tx + 9, ty + 1);
+        }
+      }
+    }
+
+    // Extraction Pad
+    const [ex, ey] = toPx(sim.level.extraction);
+    ctx.strokeStyle = sim.quotaMet ? '#52C78C' : 'rgba(82,199,140,0.55)';
+    ctx.lineWidth = full ? 2.4 : 1.8;
+    ctx.beginPath();
+    ctx.arc(ex, ey, full ? 10 : 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = sim.quotaMet ? '#52C78C' : 'rgba(82,199,140,0.45)';
+    ctx.beginPath();
+    ctx.arc(ex, ey, full ? 4.5 : 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // AI Ghost dot
+    if (scene.ghost && this.app.store.settings.ghost && scene.session.controller === 'human') {
+      const idx = Math.min(Math.floor(scene.ghost.samples.length / 7) - 1, Math.floor(sim.elapsedTicks / scene.ghost.stride));
+      if (idx >= 0) {
+        const [gx, gy] = toPx([scene.ghost.samples[idx * 7], scene.ghost.samples[idx * 7 + 1]]);
+        ctx.strokeStyle = '#8AC4E6';
+        ctx.lineWidth = full ? 2.2 : 1.6;
+        ctx.beginPath();
+        ctx.arc(gx, gy, full ? 6.5 : 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Runner marker + directional heading arrow
+    const [px, py] = toPx(sim.player);
+    const heading = Math.atan2(sim.heading[1], sim.heading[0]);
+    ctx.strokeStyle = 'rgba(236,242,250,0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(px, py, full ? cell * 3.2 : cell * 2.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(heading);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(full ? 8.5 : 6, 0);
+    ctx.lineTo(full ? -5.5 : -4, full ? -5 : -3.5);
+    ctx.lineTo(full ? -2.8 : -2, 0);
+    ctx.lineTo(full ? -5.5 : -4, full ? 5 : 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
-  paintInspection() {
-    const session = this.game.session;
-    const obs = session.lastObservation;
-    const canvas = document.getElementById('observation-map');
-    if (!obs || !canvas) return;
-    const ctx = canvas.getContext('2d'); const plane = 225;
-    for (let i = 0; i < 225; i++) { let color = obs.local_grid[plane + i] ? '#090d18' : '#3b4867'; if (obs.local_grid[4 * plane + i]) color = '#ffc23d'; if (obs.local_grid[5 * plane + i]) color = '#3dff8f'; if (obs.local_grid[6 * plane + i]) color = '#ff5c75'; if (i === 112) color = '#6fe5ff'; ctx.fillStyle = color; ctx.fillRect((i % 15) * 15, Math.floor(i / 15) * 15, 14, 14); }
-    const brain = session.brain;
-    if (!brain) return;
-    const decoded = decodeAction(brain.action);
-    const directions = ['Stay', 'North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'];
-    this.text('network-action', `${directions[decoded.move]}${decoded.dash ? ' · dash' : ''}${decoded.pulse ? ' · pulse' : ''}`);
-    this.text('network-latency', `Last inference: ${brain.ms.toFixed(1)} ms · ${session.decisions} decisions`);
-    this.text('network-value', `Value estimate: ${brain.value.toFixed(2)} (expected return, not a success percentage)`);
-    const memory = document.getElementById('network-memory').getContext('2d');
-    brain.hidden.forEach((value, i) => { memory.fillStyle = value < 0 ? `rgba(255,95,210,${Math.min(1, Math.abs(value) + 0.15)})` : `rgba(111,229,255,${Math.min(1, Math.abs(value) + 0.15)})`; memory.clearRect(i % 24 * 8, Math.floor(i / 24) * 8, 8, 8); memory.fillRect(i % 24 * 8, Math.floor(i / 24) * 8, 7, 7); });
-    const bars = document.getElementById('probabilities');
-    if (!bars.children.length) bars.innerHTML = directions.map((d) => `<label>${d}<progress max="1" value="0"></progress><span></span></label>`).join('');
-    const probabilities = new Array(9).fill(0);
-    brain.probabilities.forEach((value, i) => { probabilities[i % 9] += value; });
-    [...bars.children].forEach((row, i) => { row.querySelector('progress').value = probabilities[i]; row.querySelector('span').textContent = `${Math.round(probabilities[i] * 100)}%`; });
+  fullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
   }
 
-  async fullscreen() { try { if (document.fullscreenElement) await document.exitFullscreen(); else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); else this.toast('Fullscreen is unavailable. The game remains playable.'); } catch { this.toast('Fullscreen is unavailable. The game remains playable.'); } }
-
-  toast(text) { const element = document.getElementById('toast'); if (element) { element.textContent = text; element.hidden = false; clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => { element.hidden = true; }, 4000); } }
+  toast(message) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+  }
 
   async share() {
     const map = this.game.map;
-    const url = new URL(SITE);
-    if (map.id === 'random') { url.searchParams.set('level', map.tier); url.searchParams.set('seed', map.seed); } else url.searchParams.set('map', map.id);
-    url.searchParams.set('mode', 'play');
-    try { if (navigator.share) await navigator.share({ title: 'Ghostline', text: `Try ${name(map)} in Ghostline. Steal the data and extract.`, url: url.href }); else { await navigator.clipboard.writeText(url.href); this.toast('Mission link copied.'); } } catch (error) { if (error.name !== 'AbortError') this.toast(`Copy this mission link: ${url.href}`); }
+    const url = new URL(location.href.startsWith('http') ? location.href : SITE);
+    url.hash = '';
+    url.search = map.id === 'random' ? `?level=${map.tier}&seed=${map.seed}&mode=play` : `?map=${map.id}&mode=play`;
+    const link = url.toString();
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Ghostline', text: `Try ${mapTitle(map)} (Level ${map.tier}) against the neural policy.`, url: link }); return; }
+      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(link); this.toast('Mission link copied to clipboard.'); return; }
+    } catch (_) {}
+    this.toast(`Share link: ${link}`);
   }
 }

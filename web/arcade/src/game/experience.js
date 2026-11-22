@@ -1,7 +1,8 @@
-export const SHOWCASE_ID = 'foundry';
+export const SHOWCASE_ID = 'core';
+export const PLAY_SHOWCASE_ID = 'foundry';
 
 export function humanComparison(result, map) {
-  if (!result || result.controller !== 'human' || !result.success || !map.record) return null;
+  if (!result || result.controller !== 'human' || !result.success || !map.record || result.tactical) return null;
   if (result.seed !== map.seed || result.tier !== map.tier) return null;
   return { referenceSeconds: map.record.seconds, delta: result.durationSeconds - map.record.seconds };
 }

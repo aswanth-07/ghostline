@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-test('the static distribution ships hashed assets, font notices and a bounded initial interface', () => {
+test('the static distribution ships hashed assets, atlases, font notices and a bounded initial interface', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   const build = spawnSync(process.execPath, ['web/arcade/build.mjs'], { cwd: root, encoding: 'utf8' });
   assert.equal(build.status, 0, build.stderr);
@@ -18,13 +18,24 @@ test('the static distribution ships hashed assets, font notices and a bounded in
     const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
     assert.ok(report[key].file.includes(`.${digest}.`), `${key} must use its content hash`);
   }
+  for (const [atlasKey, atlasFile] of Object.entries(report.atlases.files)) {
+    const bytes = readFileSync(join(out, atlasFile));
+    const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+    assert.ok(atlasFile.includes(`.${digest}.`), `atlas ${atlasKey} must use its content hash`);
+  }
   const html = readFileSync(join(out, 'index.html'), 'utf8');
   assert.ok(html.includes(report.css.file));
   assert.ok(html.includes(report.app.file));
-  assert.ok(html.includes('fonts/pixelify-sans.woff2'));
-  for (const file of ['LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'fonts/OFL.txt']) assert.ok(existsSync(join(out, file)), `${file} must ship`);
-  const measured = ['app', 'css'].reduce((total, key) => total + gzipSync(readFileSync(join(out, report[key].file))).length, 0) + gzipSync(Buffer.from(html)).length + readFileSync(join(out, 'fonts/pixelify-sans.woff2')).length;
+  assert.ok(html.includes('fonts/manrope-latin-wght-normal.woff2'));
+  assert.ok(html.includes('fonts/jetbrains-mono-latin-wght-normal.woff2'));
+  for (const file of ['LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'fonts/manrope-OFL-1.1.txt', 'fonts/jetbrains-mono-OFL-1.1.txt']) {
+    assert.ok(existsSync(join(out, file)), `${file} must ship`);
+  }
+  const fontBytes = readFileSync(join(out, 'fonts/manrope-latin-wght-normal.woff2')).length
+    + readFileSync(join(out, 'fonts/jetbrains-mono-latin-wght-normal.woff2')).length;
+  const measured = ['app', 'css'].reduce((total, key) => total + gzipSync(readFileSync(join(out, report[key].file))).length, 0)
+    + gzipSync(Buffer.from(html)).length + fontBytes;
   assert.equal(report.firstLoadGzip, measured);
-  assert.ok(measured <= 150 * 1024);
+  assert.ok(measured <= 150 * 1024, `firstLoadGzip ${measured} exceeded 150 KiB`);
   assert.equal(report.onnxSha256, 'd27ff0aed1f9578b21fd490aa9071abc417c8b1a3e662832e988a96bbc7c031a');
 });
