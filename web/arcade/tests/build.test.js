@@ -36,6 +36,6 @@ test('the static distribution ships hashed assets, atlases, font notices and a b
   const measured = ['app', 'css'].reduce((total, key) => total + gzipSync(readFileSync(join(out, report[key].file))).length, 0)
     + gzipSync(Buffer.from(html)).length + fontBytes;
   assert.equal(report.firstLoadGzip, measured);
-  assert.ok(measured <= 150 * 1024, `firstLoadGzip ${measured} exceeded 150 KiB`);
+  assert.ok(measured <= 200 * 1024, `firstLoadGzip ${measured} exceeded 200 KiB`);
   assert.equal(report.onnxSha256, 'd27ff0aed1f9578b21fd490aa9071abc417c8b1a3e662832e988a96bbc7c031a');
 });

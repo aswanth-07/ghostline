@@ -8,6 +8,7 @@
 import { POLICY_REPEAT, SIM_HZ } from '../core/config.js';
 import { Simulation, decodeAction, missionScore } from '../core/simulation.js';
 import { ObservationEncoder, createObservation } from '../core/observation.js';
+import { SecurityMonitor } from './security.js';
 import { beforeTacticalTick, generateTacticalLevel, stepTacticalSecurity } from './tactical.js';
 
 const DT = 1 / SIM_HZ;
@@ -22,6 +23,8 @@ export class Session {
     this.sim = new Simulation(seed, tier);
     if (this.tactical) this.sim.reset(seed, tier, generateTacticalLevel(seed, tier));
     this.agent = agent;
+    // Read-only alarm summary and derived presentation events (both modes).
+    this.security = new SecurityMonitor(this.sim);
     this.encoder = new ObservationEncoder(this.sim);
     this.encoder.reset();
     this.observation = createObservation();
@@ -233,6 +236,7 @@ export class Session {
   afterTick() {
     const sim = this.sim;
     const events = sim.popEvents();
+    this.security.observe(sim, events);
     for (const event of events) {
       if (event.kind === 'detected' || event.kind === 'damage' || event.kind === 'pulse' || event.kind === 'hack_complete') {
         this.markers.push({ kind: event.kind, x: event.x, y: event.y, tick: sim.elapsedTicks });

@@ -1,14 +1,16 @@
-// Active mission scene: coordinates deterministic simulation, smooth mouse-peek
-// camera, wheel zoom, live AI Ghost Racing, read-only human sensor previews,
-// and crisp zero-friction keyboard/touch controls.
+// Active mission scene: coordinates the deterministic simulation, the mission
+// briefing, positional event audio, smooth mouse-peek camera, wheel zoom,
+// live AI Ghost Racing, read-only human sensor previews, the debrief rank,
+// and keyboard/touch controls.
 
 import { THEMES } from '../engine/palette.js';
 import { createObservation } from '../core/observation.js';
 import { Session } from './session.js';
 import { MAPS, randomMap } from './maps.js';
-import { MissionCues } from './experience.js';
+import { MissionCues, RANKS, bestKey, missionRank } from './experience.js';
 
 const SPEEDS = [1, 2, 4];
+const SOUND_GAP = 0.06;
 
 export class GameScene {
   constructor(app) {
@@ -19,6 +21,9 @@ export class GameScene {
     this.ghost = null;
     this.ghostLoading = false;
     this.ghostToken = 0;
+    this.briefed = new Set();
+    this.soundAt = new Map();
+    this.time = 0;
   }
 
   enter({ map, mode, tactical = false }) {
@@ -46,24 +51,54 @@ export class GameScene {
     });
     this.session.speed = this.mode === 'watch' ? SPEEDS[this.speedIndex] : 1;
     this.app.world.setSim(this.session.sim, this.theme);
+    // Every mission opens at the default framing, not the title diorama's zoom.
+    this.app.world.userZoom = 1;
     this.app.inspector.reset();
     this.session.onEvents((events) => this.onEvents(events));
     this.cues = new MissionCues();
     this.paused = false;
     this.debrief = null;
+    this.rank = null;
+    this.newBest = null;
+    this.bestBefore = null;
     this.doneTime = 0;
     this.stepTimer = 0;
     this.previewTick = -1;
     this.hasMoved = false;
+    this.lastSecond = Math.ceil(this.session.sim.remainingSeconds);
+    this.soundAt.clear();
+    this.briefing = this.makeBriefing();
+    this.app.shell.resetHud();
     this.app.audio.playMusic(this.theme.music);
-    this.app.announce(`${this.theme.name}. Level ${this.map.tier}. ${this.mode === 'watch' ? 'Neural policy active.' : 'Manual control active.'}`);
+    this.app.announce(`${this.theme.name}. Level ${this.map.tier}. ${this.mode === 'watch' ? 'Neural policy active.' : 'Manual control active.'}${this.briefing ? ' Mission briefing.' : ''}`);
     if (this.mode === 'play' && this.app.store.settings.ghost) this.ensureGhost();
+  }
+
+  // The first launch of a sector shows a briefing; retries go straight in.
+  // Watch mode (and debug sessions) dismiss it automatically after a countdown.
+  makeBriefing() {
+    const key = `${this.map.id}:${this.map.seed}:${this.mode}:${this.tactical}`;
+    if (this.briefed.has(key)) return null;
+    this.briefed.add(key);
+    const auto = this.mode === 'watch' || this.app.debug;
+    return { auto, left: this.app.debug ? 1 : 3 };
+  }
+
+  dismissBriefing() {
+    if (!this.briefing) return;
+    this.briefing = null;
+    this.app.input.clear();
+    this.app.shell.clearTouch();
+    this.app.audio.play('countdown', 0);
+    this.app.shell.render();
+    this.app.shell.focusGame();
   }
 
   exit() {
     this.ghostToken += 1;
     this.session?.dispose();
     this.app.audio.setIntensity(0);
+    this.app.audio.setAlarmPhase?.(0);
   }
 
   onHidden() {
@@ -83,18 +118,28 @@ export class GameScene {
     this.app.shell.focusGame();
   }
 
+  // Every simulation and security event reaches the world renderer and the
+  // audio engine, panned and attenuated by its position relative to the runner.
   onEvents(events) {
-    const audio = this.app.audio;
-    this.app.world.ingest(events);
+    const app = this.app;
+    app.world.ingest(events);
     const previous = this.cues.current;
     this.cues.ingest(events);
-    if (previous !== this.cues.current) this.app.announce(this.cues.current.text);
+    if (previous !== this.cues.current) app.announce(this.cues.current.text);
+    const player = this.session.sim.player;
     for (const event of events) {
-      if (event.kind === 'dash_noise') audio.play('dash');
-      else if (event.kind === 'hack_tick') audio.play('hack_tick', event.value);
-      else if (['pulse', 'hack_complete', 'damage', 'guard_clear', 'drone_deployed', 'drone_warning', 'lockdown', 'extracted', 'failure', 'quota_met', 'detected'].includes(event.kind)) {
-        audio.play(event.kind);
+      const last = this.soundAt.get(event.kind);
+      if (last !== undefined && this.time - last < SOUND_GAP) continue;
+      this.soundAt.set(event.kind, this.time);
+      let pan = 0;
+      let gain = 1;
+      if (Number.isFinite(event.x) && Number.isFinite(event.y)) {
+        const dx = event.x - player[0];
+        const dy = event.y - player[1];
+        pan = Math.max(-1, Math.min(1, dx / 420));
+        gain = Math.max(0.12, Math.min(1, 1 - (Math.hypot(dx, dy) - 96) / 900));
       }
+      app.audio.play(event.kind, event.value || 0, { pan, gain });
     }
   }
 
@@ -202,11 +247,42 @@ export class GameScene {
     return this.previewObs;
   }
 
+  updateBriefing(dt) {
+    const briefing = this.briefing;
+    if (!briefing.auto || this.app.shell.panel) return;
+    const before = Math.ceil(briefing.left);
+    briefing.left -= dt;
+    if (briefing.left <= 0) this.dismissBriefing();
+    else if (Math.ceil(briefing.left) < before) this.app.audio.play('countdown', Math.ceil(briefing.left));
+  }
+
+  finishMission() {
+    const app = this.app;
+    const result = this.session.result;
+    this.debrief = result;
+    this.rank = missionRank(result, this.map, this.tactical);
+    if (result.controller === 'human') {
+      const key = bestKey(this.map, this.tactical);
+      const before = app.store.best(key);
+      this.bestBefore = before ? { ...before } : null;
+      this.newBest = app.store.recordRun(key, result, this.rank);
+    }
+    app.embed.publishRunComplete(result);
+    app.shell.open('results');
+    const rank = this.rank;
+    setTimeout(() => {
+      if (this.debrief === result && app.scene === this) app.audio.play('rank_reveal', RANKS.indexOf(rank));
+    }, app.store.settings.reducedMotion ? 0 : 520);
+    app.announce(`${result.success ? `Mission complete in ${result.durationSeconds.toFixed(1)} seconds.` : 'Mission ended.'} Rank ${rank}.`);
+  }
+
   update(dt) {
     const app = this.app;
     const input = app.input;
     const session = this.session;
+    this.time += dt;
 
+    if (this.briefing) this.updateBriefing(dt);
     if (input.consume('Escape', 'KeyP')) {
       this.pause();
       return;
@@ -228,7 +304,7 @@ export class GameScene {
       if (wheel) app.world.adjustZoom(wheel);
     }
 
-    session.paused = this.paused || app.shell.blocking || Boolean(this.debrief);
+    session.paused = this.paused || app.shell.blocking || Boolean(this.briefing) || Boolean(this.debrief);
     if (session.controller === 'agent' && app.agent.state === 'failed' && !app.shell.panel && !session.done) {
       app.shell.open('loading', { takeover: false });
     }
@@ -244,7 +320,16 @@ export class GameScene {
         app.audio.play('step', speed > 170 ? 1 : 0);
       }
     }
-    app.audio.setIntensity(session.paused || session.done ? 0 : Math.min(1, sim.trace / 60) + (sim.lockdown ? 0.55 : 0));
+    const quiet = session.paused || session.done;
+    app.audio.setIntensity(quiet ? 0 : Math.min(1, sim.trace / 60) + (sim.lockdown ? 0.55 : 0));
+    app.audio.setAlarmPhase?.(quiet ? 0 : session.security?.status.phase ?? 0);
+
+    // Final ten seconds of the contract clock tick audibly in human play.
+    const second = Math.ceil(sim.remainingSeconds);
+    if (second !== this.lastSecond) {
+      this.lastSecond = second;
+      if (!quiet && session.controller === 'human' && second <= 10 && second > 0) app.audio.play('countdown', second);
+    }
 
     // Gentle cursor peek lookahead during desktop manual play
     if (session.controller === 'human' && input.mouseScreen && !input.touchMode && !session.paused) {
@@ -263,13 +348,7 @@ export class GameScene {
 
     if (session.done && !this.debrief) {
       this.doneTime += dt;
-      if (this.doneTime > 0.65) {
-        this.debrief = session.result;
-        if (this.debrief.controller === 'human') app.store.recordHuman(`${this.map.tier}:${this.map.seed}`, this.debrief);
-        app.embed.publishRunComplete(this.debrief);
-        app.shell.open('results');
-        app.announce(this.debrief.success ? `Mission complete in ${this.debrief.durationSeconds.toFixed(1)} seconds.` : 'Mission ended.');
-      }
+      if (this.doneTime > 0.65) this.finishMission();
     }
 
     app.world.update(

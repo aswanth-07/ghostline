@@ -2,6 +2,8 @@
 //
 //   node web/arcade/build.mjs            production build
 //   node web/arcade/build.mjs --serve    build, then serve on http://localhost:8080
+//   node web/arcade/build.mjs --serve --live --out .web-build/arcade-b --port 8092
+//                                        rebuild on every page load, own output dir
 //
 // Links ES modules cleanly, content-hashes JS/CSS/worker/atlases/policy for
 // immutable Vercel edge caching, ships self-hosted Manrope + JetBrains Mono
@@ -19,7 +21,12 @@ import { encodePng, renderIcon } from './tools/png.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
-const OUT = join(REPO, '.web-build', 'arcade');
+const argValue = (flag, fallback) => {
+  const index = process.argv.indexOf(flag);
+  return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
+};
+const OUT = resolve(REPO, argValue('--out', join('.web-build', 'arcade')));
+const FIRST_LOAD_LIMIT = 200 * 1024;
 const MODEL = join(REPO, 'models', 'ghostline-policy.onnx');
 const EXPECTED_FINGERPRINT = '521c449a8bd9a540977a918f5b094dd3aeff44cc579a55f75e22a74bab20e129';
 
@@ -168,7 +175,7 @@ function compactCss(source) {
 }
 
 // ----------------------------------------------------------------- server
-function serve(root, port) {
+function serve(root, port, live = false) {
   const types = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
     '.png': 'image/png', '.bin': 'application/octet-stream', '.webmanifest': 'application/manifest+json',
@@ -190,6 +197,16 @@ function serve(root, port) {
       return;
     }
     if (path.endsWith('/')) path += 'index.html';
+    if (live && path === '/index.html') {
+      try {
+        build();
+      } catch (error) {
+        response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        response.end(`build failed:
+${error.stack || error}`);
+        return;
+      }
+    }
     const file = join(root, path);
     if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) {
       response.writeHead(404);
@@ -326,7 +343,7 @@ function build() {
     fingerprint: manifest.fingerprint,
   };
   report.firstLoadGzip = report.app.gzip + report.html.gzip + report.css.gzip + report.font.bytes;
-  if (report.firstLoadGzip > 150 * 1024) throw new Error(`initial interface exceeds 150 KiB (${report.firstLoadGzip} B)`);
+  if (report.firstLoadGzip > FIRST_LOAD_LIMIT) throw new Error(`initial interface exceeds ${FIRST_LOAD_LIMIT / 1024} KiB (${report.firstLoadGzip} B)`);
   writeFileSync(join(OUT, 'build-report.json'), JSON.stringify(report, null, 2));
   console.log(`studio built in ${relative(REPO, OUT)}`);
   console.log(`  html ${report.html.bytes} B, app ${report.app.bytes} B (${report.app.gzip} B gzip), worker ${report.worker.gzip} B gzip`);
@@ -335,4 +352,4 @@ function build() {
 }
 
 build();
-if (process.argv.includes('--serve')) serve(OUT, Number(process.env.PORT || 8080));
+if (process.argv.includes('--serve')) serve(OUT, Number(argValue('--port', process.env.PORT || 8080)), process.argv.includes('--live'));

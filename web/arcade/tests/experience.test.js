@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAPS } from '../src/game/maps.js';
+import { MAPS, randomMap } from '../src/game/maps.js';
 import { Session } from '../src/game/session.js';
 import { AgentClient } from '../src/game/agent.js';
-import { humanComparison, MissionCues } from '../src/game/experience.js';
+import { TIERS } from '../src/core/config.js';
+import { TACTICAL_SPECS } from '../src/game/tactical.js';
+import { Store } from '../src/engine/storage.js';
+import {
+  MissionCues, RANKS, aiRecord, bestKey, humanComparison, missionRank, parSeconds, rankPoints, threatIntel,
+} from '../src/game/experience.js';
 
 const map = MAPS[1];
 const human = { controller: 'human', success: true, seed: map.seed, tier: map.tier, durationSeconds: 16 };
@@ -110,4 +115,155 @@ test('a worker that never replies rejects the decision and releases the client',
   assert.equal(client.state, 'failed');
   assert.equal(client.pending.size, 0);
   assert.equal(stopped, true);
+});
+
+// ------------------------------------------------------------ mission rank
+const even = { ...map, record: { ...map.record, seconds: 20 } };
+const run = (over = {}) => ({
+  controller: 'human', success: true, seed: map.seed, tier: map.tier, durationSeconds: 20, remainingSeconds: 100,
+  detections: 0, damage: 0, lockdown: false, tactical: false, ...over,
+});
+const rank = (over, layout = even, tactical = false) => missionRank(run(over), layout, tactical);
+
+test('a failed or missing mission always ranks D', () => {
+  assert.equal(missionRank(null, even), 'D');
+  assert.equal(missionRank(undefined, even), 'D');
+  assert.equal(rank({ success: false }), 'D');
+  assert.equal(rank({ success: false, failReason: 'contract_expired', durationSeconds: 1 }), 'D');
+  assert.deepEqual(RANKS, ['S', 'A', 'B', 'C', 'D']);
+});
+
+test('rank thresholds are inclusive at 90, 75 and 55 points', () => {
+  assert.equal(rankPoints(run(), even, false), 100);
+  assert.equal(rank({}), 'S');
+  assert.equal(rank({ durationSeconds: 24 }), 'S'); // 20% over par: exactly 90
+  assert.equal(rank({ durationSeconds: 24.2 }), 'A');
+  assert.equal(rank({ durationSeconds: 30 }), 'A'); // 50% over par: exactly 75
+  assert.equal(rank({ durationSeconds: 30.2 }), 'B');
+  assert.equal(rank({ durationSeconds: 38 }), 'B'); // 90% over par: exactly 55
+  assert.equal(rank({ durationSeconds: 38, detections: 1 }), 'C');
+  assert.equal(rank({ durationSeconds: 600 }), 'B', 'a clean extraction never ranks below B');
+});
+
+test('detections, damage and lockdown cost points, with capped speed and detection penalties', () => {
+  assert.equal(rank({ detections: 1 }), 'S');
+  assert.equal(rank({ detections: 2 }), 'A');
+  assert.equal(rankPoints(run({ detections: 5 }), even, false), rankPoints(run({ detections: 40 }), even, false));
+  assert.equal(rank({ damage: 1 }), 'A');
+  assert.equal(rank({ damage: 2 }), 'B');
+  assert.equal(rank({ lockdown: true }), 'A');
+  assert.equal(rankPoints(run({ durationSeconds: 60 }), even, false), rankPoints(run({ durationSeconds: 6000 }), even, false));
+  assert.equal(rank({ durationSeconds: 6000 }), 'B');
+  assert.equal(rank({ durationSeconds: 6000, detections: 1 }), 'C');
+  assert.equal(rank({ durationSeconds: 6000, detections: 40, damage: 2, lockdown: true }), 'C');
+  assert.equal(rankPoints(run({ durationSeconds: 5 }), even, false), 100, 'beating par earns no bonus');
+});
+
+test('par is the AI record only on the identical layout, seed and level', () => {
+  assert.equal(parSeconds(run(), map, false), map.record.seconds);
+  const clockPar = (r) => Math.max(10, (r.durationSeconds + r.remainingSeconds) * 0.15);
+  const tacticalRun = run({ tactical: true });
+  const unmeasured = { ...map, tacticalRecord: undefined };
+  assert.equal(parSeconds(tacticalRun, unmeasured, true), clockPar(tacticalRun), 'a v1 record never judges a Tactical run');
+  assert.equal(parSeconds(tacticalRun, map, true), map.tacticalRecord.seconds, 'the measured Tactical record is the Tactical par');
+  assert.equal(parSeconds(tacticalRun, { ...map, tacticalRecord: { seconds: 31, detections: 1, damage: 0 } }, true), 31);
+  assert.equal(parSeconds(run({ seed: map.seed + 1 }), map, false), clockPar(run()));
+  assert.equal(parSeconds(run({ tier: map.tier + 1 }), map, false), clockPar(run()));
+  assert.equal(parSeconds(run({ durationSeconds: 5, remainingSeconds: 10 }), randomMap(2, 7), false), 10);
+  assert.equal(missionRank(tacticalRun, map), missionRank(tacticalRun, map, true), 'layout defaults to the result');
+});
+
+test('the AI record and personal-best key follow the layout', () => {
+  assert.deepEqual(aiRecord(map, false), { ...map.record, layout: 'v1' });
+  assert.deepEqual(aiRecord(map, true), { ...map.tacticalRecord, layout: 'tactical' });
+  const unmeasured = { ...map, tacticalRecord: undefined };
+  assert.equal(aiRecord(unmeasured, true).layout, 'v1', 'falls back to the published record until Tactical is measured');
+  const measured = { ...map, tacticalRecord: { seconds: 31, detections: 1, damage: 0 } };
+  assert.deepEqual(aiRecord(measured, true), { seconds: 31, detections: 1, damage: 0, layout: 'tactical' });
+  assert.equal(aiRecord(measured, false).layout, 'v1');
+  assert.equal(aiRecord(randomMap(3, 11), true), null);
+  assert.equal(aiRecord(null, true), null);
+  assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:tactical`);
+  assert.equal(bestKey(map, false), `${map.tier}:${map.seed}:v1`);
+});
+
+test('threat intel is derived from the spec tables, never hardcoded', () => {
+  for (const tier of [1, 2, 3, 4, 5, 6]) {
+    const spec = TACTICAL_SPECS[tier];
+    const tactical = threatIntel(tier, true);
+    assert.equal(tactical.guards, spec.guards);
+    assert.equal(tactical.cameras, spec.cameras);
+    assert.equal(tactical.drones, Boolean(spec.drones) && spec.droneTrace <= 100);
+    assert.equal(tactical.droneTrace, tactical.drones ? Math.round(spec.droneTrace) : null);
+    const v1 = threatIntel(tier, false);
+    assert.equal(v1.guards, TIERS[tier].guards);
+    assert.equal(v1.cameras, TIERS[tier].cameras);
+    assert.equal(v1.drones, Boolean(TIERS[tier].responseDrones));
+    assert.equal(v1.seconds, TIERS[tier].missionSeconds);
+  }
+  assert.equal(threatIntel(99, true), null);
+});
+
+// ------------------------------------------------------------ storage
+function withStorage(initial, fn) {
+  const items = new Map(initial === undefined ? [] : [['ghostline.studio.v2', initial]]);
+  const stub = { getItem: (k) => (items.has(k) ? items.get(k) : null), setItem: (k, v) => items.set(k, String(v)) };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: stub, configurable: true, writable: true });
+  try { return fn(items); } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  }
+}
+
+test('saved data from earlier releases still loads and is never rewritten', () => {
+  const legacy = JSON.stringify({ settings: { sound: false, sfx: 0.3 }, best: { '5:1032013': { seconds: 30.1, score: 9000 }, '2:7:v1': { seconds: 'bad' } }, runs: 4 });
+  withStorage(legacy, (items) => {
+    const store = new Store();
+    assert.equal(store.settings.sound, false);
+    assert.equal(store.settings.sfx, 0.3);
+    assert.equal(store.settings.music, 0.25, 'new settings take their defaults');
+    assert.deepEqual(store.best('5:1032013'), { seconds: 30.1, score: 9000, rank: null });
+    assert.equal(store.best('2:7:v1'), null, 'an unreadable entry is ignored');
+    assert.equal(store.best('5:1032013:tactical'), null);
+    store.recordRun('5:1032013:tactical', { success: true, durationSeconds: 40, score: 100 }, 'B');
+    const saved = JSON.parse(items.get('ghostline.studio.v2'));
+    assert.deepEqual(saved.best['5:1032013'], { seconds: 30.1, score: 9000 });
+    assert.equal(saved.runs, 5);
+  });
+  for (const broken of ['{not json', 'null', '7', undefined]) {
+    withStorage(broken, () => {
+      const store = new Store();
+      assert.equal(store.settings.sound, true);
+      assert.deepEqual(store.data.best, {});
+    });
+  }
+});
+
+test('personal bests keep the faster time and the better rank independently', () => {
+  withStorage(undefined, () => {
+    const store = new Store();
+    const key = bestKey(map, true);
+    const win = (durationSeconds, score = 0) => ({ success: true, durationSeconds, score });
+    assert.deepEqual(store.recordRun(key, { success: false, durationSeconds: 9 }, 'D'), { time: false, rank: false, first: true });
+    assert.equal(store.best(key), null, 'a failed run sets no best');
+    assert.deepEqual(store.recordRun(key, win(25, 500), 'B'), { time: true, rank: true, first: true });
+    assert.deepEqual(store.recordRun(key, win(27, 400), 'A'), { time: false, rank: true, first: false });
+    assert.deepEqual(store.best(key), { seconds: 25, score: 500, rank: 'A' });
+    assert.deepEqual(store.recordRun(key, win(25, 900), 'C'), { time: false, rank: false, first: false }, 'a tie is not a new best');
+    assert.deepEqual(store.recordRun(key, win(21.5), 'S'), { time: true, rank: true, first: false });
+    assert.deepEqual(store.best(key), { seconds: 21.5, score: 900, rank: 'S' });
+    assert.equal(store.data.runs, 5);
+  });
+  const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: throwing, configurable: true, writable: true });
+  try {
+    const store = new Store();
+    assert.doesNotThrow(() => store.recordRun('k', { success: true, durationSeconds: 3 }, 'S'));
+    assert.equal(store.best('k').seconds, 3, 'bests still work for the session');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  }
 });

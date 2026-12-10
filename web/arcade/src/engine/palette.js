@@ -33,6 +33,16 @@ export const UI = Object.freeze({
 export const GRADE_COLORS = ['#CBD4E1', '#E6B24C', '#E05263'];
 export const GRADE_NAMES = ['STANDARD', 'INTERCEPTOR', 'ELITE'];
 
+// Room-role wayfinding: ceiling-light tint, wall stripe, and floor stencil code.
+export const ROLE_TINTS = Object.freeze({
+  office: '#E9D8B8', lounge: '#E2BE98', lab: '#9FE0D8', server: '#7EB8EC', security: '#CDA1A8',
+  vault: '#E6B24C', utility: '#D9A35A', corridor: '#A9BCD4', extraction: '#52C78C',
+});
+export const ROLE_CODES = Object.freeze({
+  office: 'OFC', lounge: 'LNG', lab: 'LAB', server: 'SRV', security: 'SEC',
+  vault: 'VLT', utility: 'UTL', corridor: 'COR', extraction: 'EXT',
+});
+
 function sectorTheme(definition) {
   return Object.freeze({ ...definition });
 }

@@ -45,7 +45,7 @@ export class App {
   start() {
     sprites.load();
     // Zero focus trap: keyboard controls stay active whenever playing and not blocked by a modal.
-    this.input.isActive = () => this.sceneName === 'game' && !this.shell.blocking && !this.scene.paused && !this.scene.debrief;
+    this.input.isActive = () => this.sceneName === 'game' && !this.shell.blocking && !this.scene.paused && !this.scene.briefing && !this.scene.debrief;
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.sceneName === 'game') this.scene.onHidden();
@@ -84,6 +84,7 @@ export class App {
     this.scene.enter(params);
     this.shell.panel = null;
     this.shell.returnPanel = null;
+    if (name === 'title') this.shell.resetHud();
     // Open the smooth Neural Policy Inspector automatically on desktop when watching the AI.
     this.shell.inspection = name === 'game' && params.mode === 'watch' && window.innerWidth >= 1180;
     this.shell.render();

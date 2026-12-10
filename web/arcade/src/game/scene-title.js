@@ -20,7 +20,7 @@ export class TitleScene {
   }
 
   enter() {
-    const map = MAPS[5]; // Ghostline Core (9 patrolling guards, 6 active cameras)
+    const map = MAPS[5]; // Ghostline Core, the Level 6 Tactical layout
     this.sim = new Simulation(map.seed, map.tier);
     this.sim.reset(map.seed, map.tier, generateTacticalLevel(map.seed, map.tier));
     this.theme = THEMES[map.theme];
@@ -29,6 +29,7 @@ export class TitleScene {
     this.app.world.setSim(this.sim, this.theme);
     this.app.world.userZoom = 1.05;
     this.app.audio.setIntensity(0);
+    this.app.audio.setAlarmPhase?.(0);
     this.accumulator = 0;
     this.orbit = 0;
     // Focus near an active security junction with patrolling guards & sweeping cameras

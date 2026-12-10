@@ -357,11 +357,17 @@ class SpriteAtlasBank {
     return true;
   }
 
-  drawCamera(ctx, camera, x, y) {
+  // LED language: slow green heartbeat when scanning, fast amber blink while
+  // noticing, solid red on lock, dim violet flicker while knocked offline.
+  // steady (reduced motion) keeps every LED lit without blinking.
+  drawCamera(ctx, camera, x, y, time = 0, steady = false) {
     const disabled = camera.disabledFor > 0;
-    const key = disabled ? 'camera_disabled' : camera.detected ? 'camera_detected' : camera.awareness > 0.05 ? 'camera_suspicious' : 'camera_active';
+    const noticing = camera.awareness > 0.05;
+    const key = disabled ? 'camera_disabled' : camera.detected ? 'camera_detected' : noticing ? 'camera_suspicious' : 'camera_active';
     const flip = Math.cos(camera.angle) < 0;
-    const ledColor = disabled ? UI.violet : camera.detected ? UI.red : camera.awareness > 0.05 ? UI.orange : UI.amber;
+    const lit = camera.detected || steady
+      || (disabled ? Math.sin(time * 37) > 0.2 : noticing ? Math.floor(time * 8) % 2 === 0 : (time * 0.7 + camera.cameraId * 0.31) % 1 < 0.22);
+    const ledColor = !lit ? '#2A303B' : disabled ? UI.violet : camera.detected ? UI.red : noticing ? UI.amber : UI.green;
     if (this.chars) {
       const [sx, sy, sw, sh] = CHAR_REGIONS[key];
       const dh = 24;
@@ -375,18 +381,32 @@ class SpriteAtlasBank {
       ctx.drawImage(this.chars, sx, sy, sw, sh, -dw * 0.5, -dh, dw, dh);
       ctx.restore();
     }
-    // Live directional scanner barrel & lens LED pointing cleanly along camera.angle
+    // Directional barrel along camera.angle with a status LED at the lens
+    const lx = Math.cos(camera.angle) * 10;
+    const ly = Math.sin(camera.angle) * 10;
     ctx.save();
     ctx.translate(x, y - 5);
-    ctx.strokeStyle = ledColor;
-    ctx.lineWidth = camera.detected ? 2.4 : 1.8;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#141A23';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(camera.angle) * 11, Math.sin(camera.angle) * 11);
+    ctx.lineTo(lx, ly);
     ctx.stroke();
+    ctx.strokeStyle = disabled ? 'rgba(164,146,232,0.45)' : 'rgba(205,220,240,0.42)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    if (lit) {
+      ctx.fillStyle = ledColor;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.arc(lx, ly, camera.detected ? 5.5 : 4.2, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     ctx.fillStyle = ledColor;
     ctx.beginPath();
-    ctx.arc(Math.cos(camera.angle) * 11, Math.sin(camera.angle) * 11, camera.detected ? 2.8 : 2.1, 0, TAU);
+    ctx.arc(lx, ly, camera.detected ? 2.4 : 1.8, 0, TAU);
     ctx.fill();
     ctx.restore();
   }

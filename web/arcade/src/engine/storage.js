@@ -1,7 +1,8 @@
 // Per-visitor preferences and personal bests in localStorage.
-// Every access is guarded so embeds and private browsing work cleanly.
+// Every access is guarded so embeds, private browsing and headless tests work.
 
 const KEY = 'ghostline.studio.v2';
+const RANK_ORDER = 'SABCD';
 
 const DEFAULTS = {
   settings: {
@@ -20,27 +21,31 @@ const DEFAULTS = {
   guidanceSeen: false,
 };
 
-function read() {
+function load() {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return structuredClone(DEFAULTS);
-    const parsed = JSON.parse(raw);
-    return {
-      settings: { ...DEFAULTS.settings, ...(parsed.settings || {}) },
-      best: parsed.best && typeof parsed.best === 'object' ? parsed.best : {},
-      runs: Number(parsed.runs) || 0,
-      guidanceSeen: parsed.guidanceSeen === true,
-    };
+    const raw = globalThis.localStorage?.getItem(KEY);
+    return raw ? JSON.parse(raw) : null;
   } catch (error) {
-    return structuredClone(DEFAULTS);
+    return null;
   }
+}
+
+function read(parsed) {
+  if (!parsed || typeof parsed !== 'object') return structuredClone(DEFAULTS);
+  return {
+    settings: { ...DEFAULTS.settings, ...(parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {}) },
+    best: parsed.best && typeof parsed.best === 'object' ? parsed.best : {},
+    runs: Number(parsed.runs) || 0,
+    guidanceSeen: parsed.guidanceSeen === true,
+  };
 }
 
 export class Store {
   constructor() {
-    this.data = read();
-    const media = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-    if (media && media.matches && !localStorageHas('reducedMotion')) this.data.settings.reducedMotion = true;
+    const saved = load();
+    this.data = read(saved);
+    const media = globalThis.matchMedia ? globalThis.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    if (media && media.matches && !(saved?.settings && 'reducedMotion' in saved.settings)) this.data.settings.reducedMotion = true;
   }
 
   get settings() {
@@ -61,34 +66,37 @@ export class Store {
     this.save();
   }
 
+  // A personal best, or null when none is stored or the entry is unreadable.
   best(mapKey) {
-    return this.data.best[mapKey] || null;
+    const entry = this.data.best[mapKey];
+    if (!entry || !Number.isFinite(entry.seconds)) return null;
+    return RANK_ORDER.includes(entry.rank) && entry.rank.length === 1 ? entry : { ...entry, rank: null };
   }
 
-  recordHuman(mapKey, result) {
-    if (!result.success) return false;
-    const previous = this.data.best[mapKey];
-    const improved = !previous || result.durationSeconds < previous.seconds;
-    if (improved) this.data.best[mapKey] = { seconds: result.durationSeconds, score: result.score };
+  // Personal bests are kept per sector and layout (`tier:seed:tactical` or
+  // `tier:seed:v1`). Older `tier:seed` entries stay readable and untouched.
+  recordRun(mapKey, result, rank) {
     this.data.runs += 1;
+    const previous = this.best(mapKey);
+    const outcome = { time: false, rank: false, first: !previous };
+    if (result.success) {
+      outcome.time = !previous || result.durationSeconds < previous.seconds;
+      outcome.rank = !previous || !previous.rank || RANK_ORDER.indexOf(rank) < RANK_ORDER.indexOf(previous.rank);
+      this.data.best[mapKey] = {
+        seconds: outcome.time ? result.durationSeconds : previous.seconds,
+        score: Math.max(Number(previous && previous.score) || 0, Number(result.score) || 0),
+        rank: outcome.rank ? rank : previous.rank,
+      };
+    }
     this.save();
-    return improved;
+    return outcome;
   }
 
   save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.data));
+      globalThis.localStorage?.setItem(KEY, JSON.stringify(this.data));
     } catch (error) {
       // Storage may be unavailable in restricted contexts.
     }
-  }
-}
-
-function localStorageHas(setting) {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return Boolean(raw && JSON.parse(raw).settings && setting in JSON.parse(raw).settings);
-  } catch (error) {
-    return false;
   }
 }
