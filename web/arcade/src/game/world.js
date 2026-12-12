@@ -135,7 +135,6 @@ export class WorldRenderer {
     this.lightCtx = null;
     this.exploredCanvas = null;
     this.exploredCtx = null;
-    this.lastExploredSum = -1;
     this.view = { x: 0, y: 0, w: 800, h: 600, zoom: 1.1 };
     this.derived = { phase: 0, exposure: 0, threats: [] };
     this.threatPool = [];
@@ -176,14 +175,14 @@ export class WorldRenderer {
     this.snapCamera = true;
     this.ambientTimer = 0;
     this.trailTimer = 0;
-    this.lastExploredSum = -1;
     this.initExploredCanvas();
   }
 
   bakeLevel() {
     if (!this.sim || !this.theme) return;
     const baked = prerenderLevel(this.sim.level, this.theme);
-    this.layer = baked.canvas;
+    this.layer?.dispose();
+    this.layer = baked;
     this.layerWidth = baked.width;
     this.layerHeight = baked.height;
     this.twinkles = baked.twinkles;
@@ -207,18 +206,17 @@ export class WorldRenderer {
   syncExploredCanvas(force = false) {
     const sim = this.sim;
     if (!sim || !this.exploredCtx) return;
-    let sum = 0;
+    if (!force && this.lastReveal === sim.lastRevealTile) return;
+    this.lastReveal = sim.lastRevealTile;
     const exp = sim.explored;
-    for (let i = 0; i < exp.length; i++) sum += exp[i];
-    if (!force && sum === this.lastExploredSum) return;
-    this.lastExploredSum = sum;
     const ctx = this.exploredCtx;
     const s = this.exploredScale;
-    ctx.clearRect(0, 0, this.exploredCanvas.width, this.exploredCanvas.height);
+    if (force) this.painted = new Uint8Array(exp.length);
     ctx.fillStyle = '#ffffff';
     for (let ty = 0; ty < sim.height; ty++) {
       for (let tx = 0; tx < sim.width; tx++) {
-        if (exp[ty * sim.width + tx]) {
+        if (exp[ty * sim.width + tx] && !this.painted[ty * sim.width + tx]) {
+          this.painted[ty * sim.width + tx] = 1;
           ctx.beginPath();
           ctx.arc((tx + 0.5) * s, (ty + 0.5) * s, s * 0.85, 0, TAU);
           ctx.fill();
@@ -265,9 +263,37 @@ export class WorldRenderer {
         case 'hack_tick':
           this.burst(x, y - 12, 2, UI.amber, 24, 0.35, -20);
           break;
+        case 'vault_open': {
+          const [vx, vy] = sim.level.heist.vault.position;
+          for (let i = 0; i < 3; i++) this.ring(vx, vy, 110 + i * 70, i ? UI.red : UI.amber, 0.9 + i * 0.25, 0.7);
+          this.burst(vx, vy - 12, 22, UI.amber, 120, 0.8);
+          this.setFlash(UI.red, 0.2);
+          this.shake(5);
+          this.alarm.kick = 1;
+          break;
+        }
+        case 'system_offline':
+          this.ring(x, y, 190, UI.violet, 0.8, 0.6, 1);
+          this.text(sim.level.heist.design.label.toUpperCase(), x, y - 44, UI.violet, 2.2);
+          break;
+        case 'backup':
+          this.text('BACKUP MOVING', x, y - 46, UI.red, 1.6);
+          this.alarm.kick = 1;
+          break;
+        case 'pursuit':
+          if (this.guardAnim[value]) this.guardAnim[value].pop = 1;
+          this.ring(x, y - 10, 30, UI.red, 0.45, 0.8);
+          break;
+        case 'escape': {
+          const [vx, vy] = sim.level.heist.vault.position;
+          this.ring(vx, vy, 120, UI.green, 0.8, 0.6);
+          this.text('GET OUT', x, y - 46, UI.green, 1.8);
+          this.setFlash(UI.green, 0.14);
+          break;
+        }
         case 'hack_complete':
           this.dataStream(x, y, value);
-          this.text(`+${value} DATA`, x, y - 30, UI.amber, 1.3);
+          this.text(sim.level.heist ? (sim.quotaMet ? 'VAULT SECURED' : `KEY ${sim.hacksCompleted}/${sim.level.heist.keys.length}`) : `+${value} DATA`, x, y - 30, UI.amber, 1.3);
           this.ring(x, y, 36, UI.amber, 0.42, 0.55);
           this.ring(x, y - 10, 18, '#F7DC94', 0.22, 0.9);
           this.burst(x, y - 12, 10, '#F7DC94', 90, 0.4);
@@ -275,7 +301,7 @@ export class WorldRenderer {
         case 'quota_met':
           this.ring(x, y, 62, UI.green, 0.65, 0.52);
           this.burst(x, y - 16, 20, UI.green, 95, 0.8);
-          this.text('QUOTA SECURED', x, y - 36, UI.green, 1.8);
+          this.text(sim.level.heist ? 'EXIT OPEN' : 'QUOTA SECURED', x, y - 36, UI.green, 1.8);
           break;
         case 'detected':
           if (value >= 0.5) {
@@ -794,7 +820,7 @@ export class WorldRenderer {
     ctx.translate(-camX, -camY);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = device >= BAKE_SCALE * 0.98 ? 'low' : 'high';
-    ctx.drawImage(this.layer, 0, 0, this.layer.width, this.layer.height, 0, 0, this.layerWidth, this.layerHeight);
+    this.layer.draw(ctx, view);
     this.drawTwinkles(ctx);
     ctx.restore();
 
@@ -806,6 +832,10 @@ export class WorldRenderer {
     ctx.scale(zoom, zoom);
     ctx.translate(-camX, -camY);
     this.drawDoors(ctx);
+    if (sim.level.heist) {
+      this.drawEscapeRoutes(ctx);
+      this.drawVault(ctx);
+    }
     this.drawExtractionPad(ctx);
     this.drawTerminals(ctx, px, py);
     this.drawConeEdges(ctx, zoom);
@@ -1227,6 +1257,93 @@ export class WorldRenderer {
     ctx.restore();
   }
 
+  // Green chevrons run down every way out once the vault is empty.
+  drawEscapeRoutes(ctx) {
+    const { level, quotaMet, width } = this.sim;
+    if (!quotaMet) return;
+    ctx.strokeStyle = UI.green;
+    ctx.lineWidth = 2;
+    level.heist.routes.forEach((route, k) => {
+      const flow = this.reducedMotion ? 0 : (this.time * 9) % 12;
+      for (let i = 3; i < route.length - 2; i += 3) {
+        const x = (route[i] % width + 0.5) * TILE_SIZE, y = (Math.floor(route[i] / width) + 0.5) * TILE_SIZE;
+        if (!this.inView(x, y, 20)) continue;
+        const step = route[i + 1] - route[i];
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(step === 1 ? 0 : step === -1 ? Math.PI : step > 0 ? Math.PI / 2 : -Math.PI / 2);
+        ctx.globalAlpha = (k ? 0.3 : 0.5) * (Math.abs(((i + 24 - flow) % 12) - 6) < 2 ? 1.7 : 1);
+        ctx.beginPath();
+        ctx.moveTo(-4, -7);
+        ctx.lineTo(3, 0);
+        ctx.lineTo(-4, 7);
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+  }
+
+  // The centrepiece. Locked, it counts the missing keys in lamps around the
+  // console. The last key wakes the whole dais.
+  drawVault(ctx) {
+    const { heist } = this.sim.level;
+    const { vault, keys } = heist;
+    const [x, y] = vault.position;
+    if (!this.inView(x, y, 120)) return;
+    const open = heist.alarmTick !== null;
+    const tint = vault.completed ? UI.green : open ? UI.amber : UI.runner;
+    const beat = this.reducedMotion ? 0.6 : 0.6 + 0.4 * Math.sin(this.time * 5);
+    const spin = this.reducedMotion ? 0 : this.time * (open && !vault.completed ? 0.5 : 0.06);
+    ctx.save();
+    ctx.translate(x, y);
+    if (open && !vault.completed) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.35 + 0.3 * beat;
+      ctx.drawImage(glow('255,150,60'), -110, -110, 220, 220);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = rgba(tint, open ? 0.5 : 0.22);
+    ctx.lineWidth = 1.5;
+    for (const r of [58, 82]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 5;
+    ctx.setLineDash([14, 22]);
+    ctx.strokeStyle = rgba(open && !vault.completed ? UI.red : tint, open ? 0.35 + 0.25 * beat : 0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, 90, spin, spin + TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // One lamp segment per key, filled in the order the keys sit on the map.
+    const gap = 0.16, each = TAU / keys.length;
+    keys.forEach((key, i) => {
+      ctx.strokeStyle = key.completed ? tint === UI.runner ? UI.amber : tint : 'rgba(150,170,200,0.28)';
+      ctx.lineWidth = key.completed ? 5 : 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 70, -Math.PI / 2 + i * each + gap, -Math.PI / 2 + (i + 1) * each - gap);
+      ctx.stroke();
+    });
+    ctx.restore();
+    if (open) return;
+    // A sealed console. drawTerminals takes over once it is a live target.
+    ctx.save();
+    ctx.globalAlpha = 0.7;
+    sprites.drawTerminal(ctx, x, y, true);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#0B1017';
+    ctx.strokeStyle = rgba(UI.runner, 0.8);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y - 35, 4, Math.PI, 0);
+    ctx.stroke();
+    ctx.fillRect(x - 6.5, y - 35, 13, 10);
+    ctx.strokeRect(x - 6.5, y - 35, 13, 10);
+    ctx.restore();
+  }
+
   drawTerminals(ctx, px, py) {
     const sim = this.sim;
     const objective = sim.peekObjective();
@@ -1236,6 +1353,22 @@ export class WorldRenderer {
       if (!this.inView(x, y, 64)) continue;
 
       const activeNeed = !terminal.completed && !sim.quotaMet;
+      if (terminal.system && activeNeed) {
+        // The system key carries a violet star and a slow pulse of its own.
+        const beat = this.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * 2.6);
+        ctx.strokeStyle = rgba(UI.violet, 0.25 + 0.3 * beat);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, HACK_RADIUS + 5 + beat * 3, 0, TAU);
+        ctx.stroke();
+        ctx.fillStyle = UI.violet;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 2.8 : 6.5;
+          ctx.lineTo(x + Math.cos(a) * r, y - 37 + Math.sin(a) * r);
+        }
+        ctx.fill();
+      }
       const hacking = activeNeed && sim.activeHack === terminal.terminalId;
       if (activeNeed) {
         const focus = terminal === objective;
@@ -1489,6 +1622,26 @@ export class WorldRenderer {
       ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.ellipse(x, y + 1, 13.5, 6, 0, 0, TAU);
+      ctx.stroke();
+    }
+
+    // A guard about to rush closes a red ring on itself, then trails streaks.
+    const wait = chase && guard.burstAt ? guard.burstAt - this.sim.elapsedTicks : NaN;
+    if (wait > 0) {
+      ctx.strokeStyle = UI.red;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(x, y - 12, 14 + wait * 0.8, 0, TAU);
+      ctx.stroke();
+    } else if (wait > -84) {
+      ctx.strokeStyle = rgba(UI.red, 0.6);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (const o of [-7, 0, 7]) {
+        const c = Math.cos(guard.facing), s = Math.sin(guard.facing);
+        ctx.moveTo(x - c * 10 - s * o, y - 10 - s * 10 + c * o);
+        ctx.lineTo(x - c * 26 - s * o, y - 10 - s * 26 + c * o);
+      }
       ctx.stroke();
     }
 
@@ -1981,7 +2134,7 @@ export class WorldRenderer {
     ctx.font = `600 10px ${MONO}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = col;
-    ctx.fillText(`${sim.quotaMet ? 'EXIT' : 'DATA'} ${distMeters}m`, ix, iy + (iy > cy ? -14 : 20));
+    ctx.fillText(`${sim.quotaMet ? 'EXIT' : !sim.level.heist ? 'DATA' : sim.level.heist.alarmTick === null ? 'KEY' : 'VAULT'} ${distMeters}m`, ix, iy + (iy > cy ? -14 : 20));
     ctx.restore();
   }
 

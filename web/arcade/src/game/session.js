@@ -6,10 +6,10 @@
 // their movement, and simulation time waits until the decision arrives.
 
 import { POLICY_REPEAT, SIM_HZ } from '../core/config.js';
-import { Simulation, decodeAction, missionScore } from '../core/simulation.js';
+import { decodeAction, missionScore } from '../core/simulation.js';
 import { ObservationEncoder, createObservation } from '../core/observation.js';
 import { SecurityMonitor } from './security.js';
-import { beforeTacticalTick, generateTacticalLevel, stepTacticalSecurity } from './tactical.js';
+import { createMission } from './tactical.js';
 
 const DT = 1 / SIM_HZ;
 const IDLE = { move: 0, dash: false, pulse: false };
@@ -20,8 +20,7 @@ export class Session {
     this.tier = tier;
     this.mapId = mapId;
     this.tactical = Boolean(tactical);
-    this.sim = new Simulation(seed, tier);
-    if (this.tactical) this.sim.reset(seed, tier, generateTacticalLevel(seed, tier));
+    this.sim = createMission(seed, tier, this.tactical);
     this.agent = agent;
     // Read-only alarm summary and derived presentation events (both modes).
     this.security = new SecurityMonitor(this.sim);
@@ -143,9 +142,7 @@ export class Session {
         action = this.humanAction;
       }
       this.snapshotPositions();
-      if (this.tactical) beforeTacticalTick(this.sim);
       this.sim.advance(action, 1);
-      if (this.tactical) stepTacticalSecurity(this.sim, DT);
       this.accumulator -= DT;
       if (this.controller === 'agent') {
         this.agentTick += 1;
@@ -238,7 +235,7 @@ export class Session {
     const events = sim.popEvents();
     this.security.observe(sim, events);
     for (const event of events) {
-      if (event.kind === 'detected' || event.kind === 'damage' || event.kind === 'pulse' || event.kind === 'hack_complete') {
+      if (event.kind === 'detected' || event.kind === 'damage' || event.kind === 'pulse' || ['hack_complete', 'vault_open', 'escape', 'drone_deployed'].includes(event.kind)) {
         this.markers.push({ kind: event.kind, x: event.x, y: event.y, tick: sim.elapsedTicks });
         this.pendingValueEvent = event.kind;
       }
@@ -253,8 +250,15 @@ export class Session {
     const sim = this.sim;
     this.path.push([sim.player[0], sim.player[1]]);
     this.traceCurve.push(sim.trace);
+    const h = sim.level.heist;
     this.result = {
       ...sim.terminalInfo(),
+      ...(h ? {
+        keys: h.keys.filter(t => t.completed).length, beforeAlarm: h.beforeAlarm ?? sim.detections,
+        alarmSeconds: h.alarmTick === null ? null : h.alarmTick / SIM_HZ,
+        vaultSeconds: h.escapeTick === null ? null : (h.escapeTick - h.alarmTick) / SIM_HZ,
+        escapeSeconds: h.escapeTick === null ? null : (sim.elapsedTicks - h.escapeTick) / SIM_HZ,
+      } : {}),
       controller: this.runMode,
       score: missionScore(sim),
       decisions: this.decisions,

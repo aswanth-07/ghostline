@@ -1,56 +1,196 @@
-// Tactical layout and security rules. The released v1 generator and
-// simulation stay untouched: this module rewrites a v1 level's terminals,
-// cameras and guards, and adds a rules pass around every core tick.
-//
-// Layout
-//   - Exact-quota terminals (at most three) spread over distinct wings.
-//   - Readable guard routes: two-room beats, four-room loops, corridor walkers
-//     through three rooms, and sentries posted in high-value rooms. Routes
-//     spread over different rooms, start phase-offset, and never post a guard
-//     in the spawn room, the extraction room or on the extraction doorway.
-//   - Wall-mounted cameras that ease between the ends of a stored sweep arc
-//     (sweepCenter +/- sweepRange) and hold at each end. No sweep ever covers
-//     spawn, extraction or a spawn doorway, and every terminal keeps at least
-//     two approach tiles outside every sweep.
-//
-// Rules (Tactical only; v1 never calls these)
-//   - beforeTacticalTick snapshots sensor state and steers each camera.
-//   - stepTacticalSecurity runs after the core tick: a pulse briefly dazzles
-//     nearby guards, a per-level cap on the guards answering one incident
-//     (radioed guards past the cap keep to their route), radio reports that
-//     stay fixed at the reported point, camera locks that send the nearest
-//     free guard to investigate, chasers that cannot track through walls and
-//     tire below the runner's pace, natural look-around dwells at patrol
-//     points, and separation so guards never overlap.
-
+// Browser-only Tactical rules. Keep the published Simulation and its
+// ObservationEncoder intact. Every live controller and ghost uses this clock.
 import {
-  CAMERA_VISION_DISTANCE, GUARD_CHASE_SPEED_RATIOS, GUARD_GRADE_SPEED_MULTIPLIERS, GUARD_MODE, GUARD_PATROL_DWELL_SECONDS,
-  GUARD_SEARCH_DURATION_MULTIPLIERS, PLAYER_SPEED, PULSE_RADIUS, ROOM_HEIGHT_TILES, ROOM_WIDTH_TILES, SIM_HZ, TAU, TILE_FLOOR, TILE_SIZE, TILE_WALL,
+  GUARD_CHASE_SPEED_RATIOS, GUARD_GRADE_SPEED_MULTIPLIERS, GUARD_MODE, GUARD_PATROL_DWELL_SECONDS,
+  GUARD_SEARCH_DURATION_MULTIPLIERS, PLAYER_RADIUS, PLAYER_SPEED, PULSE_RADIUS, SIM_HZ, TAU,
 } from '../core/config.js';
-import { Generator, SeedSequence } from '../core/pcg64.js';
-import {
-  LevelGenerator, blockedTiles, cameraCanSweepPosition, floodFill, roomAtTile, tileCenter, worldToTile,
-} from '../core/generation.js';
+import { cameraCanSweepPosition, tileCenter, worldToTile } from '../core/generation.js';
+import { Simulation } from '../core/simulation.js';
+import { facility, SECTORS } from './facilities.js';
 
-// guards/cameras: placed counts (never below the v1 tier). responders: most
-// guards answering one incident at once, chasing or radio-dispatched; guards
-// radioed past the cap keep to their route. cameraDispatch: guards a camera
-// lock sends to the reported point.
-export const TACTICAL_SPECS = Object.freeze({
-  1: Object.freeze({ guards: 1, cameras: 1, pulseCharges: 1, drones: false, droneTrace: 101, responders: 1, cameraDispatch: 1 }),
-  2: Object.freeze({ guards: 1, cameras: 2, pulseCharges: 2, drones: false, droneTrace: 101, responders: 1, cameraDispatch: 1 }),
-  3: Object.freeze({ guards: 3, cameras: 2, pulseCharges: 2, drones: false, droneTrace: 101, responders: 1, cameraDispatch: 1 }),
-  4: Object.freeze({ guards: 3, cameras: 3, pulseCharges: 3, drones: true, droneTrace: 90, responders: 2, cameraDispatch: 1 }),
-  5: Object.freeze({ guards: 4, cameras: 4, pulseCharges: 4, drones: true, droneTrace: 84, responders: 2, cameraDispatch: 1 }),
-  6: Object.freeze({ guards: 5, cameras: 5, pulseCharges: 4, drones: true, droneTrace: 74, responders: 2, cameraDispatch: 1 }),
-});
+export const TACTICAL_SPECS = SECTORS;
+export const generateTacticalLevel = facility;
+
+const CORNER_SLIDE = 13; // px
+
+class HeistSimulation extends Simulation {
+  reset(seed = this.seed, tier = this.tier, level = null) {
+    super.reset(seed, tier, level || facility(seed, tier));
+  }
+
+  tick(action, allowPulse) {
+    beforeTacticalTick(this);
+    const h = this.level.heist;
+    super.tick(h.exhausted && action.dash ? { ...action, dash: false } : action, allowPulse);
+    if (this.dashEnergy <= 0.1) h.exhausted = true;
+    if (this.dashEnergy >= 35) h.exhausted = false;
+    stepTacticalSecurity(this);
+  }
+
+  // Curved rooms are cut from square tiles, so their walls carry small lips.
+  // Pushing straight into one slides the runner past it instead of stopping.
+  movePlayer(dx, dy) {
+    const x = this.player[0], y = this.player[1];
+    super.movePlayer(dx, dy);
+    if ((dx && dy) || (!dx && !dy) || this.player[0] !== x || this.player[1] !== y) return;
+    const step = Math.abs(dx + dy);
+    for (let n = 1; n <= CORNER_SLIDE; n++) for (const side of [-n, n]) {
+      const u = dx ? 0 : side, v = dx ? side : 0;
+      if (!this.canOccupy(x + u + dx, y + v + dy, PLAYER_RADIUS, true)) continue;
+      const slide = Math.min(1, step / n);
+      if (!this.canOccupy(x + u, y + v, PLAYER_RADIUS, true)) continue;
+      this.player[0] = x + u * slide;
+      this.player[1] = y + v * slide;
+      return;
+    }
+  }
+
+  // Dashing carries further in the deeper sectors.
+  broadcastNoise(radius) {
+    super.broadcastNoise(radius * DASH_NOISE[this.tier]);
+  }
+
+  // A hit knocks the wind out of the runner. No dash until it recovers.
+  damage(source, kind) {
+    const before = this.damageTaken;
+    super.damage(source, kind);
+    if (this.damageTaken > before) {
+      this.dashEnergy = 0;
+      this.level.heist.exhausted = true;
+    }
+  }
+
+  actionMask(out) {
+    const mask = super.actionMask(out);
+    if (this.level.heist.exhausted) {
+      mask.fill(0, 9, 18);
+      mask.fill(0, 27, 36);
+    }
+    return mask;
+  }
+
+  navigationMap(tile) {
+    const map = super.navigationMap(tile);
+    if (this.navMaps.size > 64) this.navMaps.delete(this.navMaps.keys().next().value);
+    return map;
+  }
+
+  updateDrones(dt) {
+    const h = this.level.heist;
+    if (h.design.effect === 'cooling' && h.effectUntil >= this.elapsedTicks && !this.drones.length) return;
+    super.updateDrones(dt);
+  }
+}
+
+export function createMission(seed, tier, tactical) {
+  return tactical ? new HeistSimulation(seed, tier) : new Simulation(seed, tier);
+}
+
+// Backup follows fixed facility reports using actual walking distance.
+// The building PA carries it, so a radio outage never cancels the alarm.
+function sendBackup(sim, targets) {
+  const available = sim.level.guards.filter(g => g.mode !== CHASE && !isRadioed(g.mode, g.stimulus));
+  for (const point of targets) {
+    if (!available.length) break;
+    const distance = sim.navigationMap(worldToTile(point));
+    const steps = (g) => {
+      const [x, y] = worldToTile(g.position);
+      return distance[y * sim.width + x];
+    };
+    available.sort((a, b) => steps(a) - steps(b) || a.guardId - b.guardId);
+    const g = available.shift();
+    dispatch(sim, g, g.guardId, point);
+    g.modeSeconds = Math.min(28, Math.max(10, steps(g) * 0.48 + 2));
+  }
+}
+
+function updateHeist(sim) {
+  const { heist: h, terminals, cameras } = sim.level;
+  const tick = sim.elapsedTicks;
+  if (!h.effectAt) {
+    const key = h.keys.find(t => t.completed && t.system);
+    if (key) {
+      h.effectAt = key.position;
+      h.effectUntil = tick + 12 * SIM_HZ;
+      if (key.system === 'signal' || key.system === 'power') {
+        for (const c of cameras) if (key.system === 'signal' || c.cameraId >= 2) {
+          c.disabledFor = 12;
+          c.detected = false;
+          c.awareness = 0;
+        }
+      }
+      sim.emit('system_offline', key.position);
+    }
+  }
+  if (h.alarmTick === null && h.keys.every(t => t.completed)) {
+    h.alarmTick = tick;
+    h.beforeAlarm = sim.detections;
+    const grace = sim.detections === 0 ? 6 : sim.detections <= 2 ? 3 : 0;
+    h.responseTick = tick + grace * SIM_HZ;
+    terminals.push(h.vault);
+    sim.emit('vault_open', sim.player, grace);
+  }
+  if (!h.dispatched && h.responseTick !== null && tick >= h.responseTick) {
+    h.dispatched = true;
+    sendBackup(sim, sim.tier >= 4 ? [h.vault.position, h.intercept] : [h.vault.position]);
+    sim.emit('backup', sim.player);
+  }
+  if (sim.lockdown && !h.lockdownSent) {
+    h.lockdownSent = true;
+    sendBackup(sim, [h.alarmTick === null ? h.vault.position : h.intercept]);
+  }
+  if (sim.quotaMet && h.escapeTick === null) {
+    h.escapeTick = tick;
+    sim.emit('escape', sim.player);
+  }
+}
+
+function bursting(sim, g) {
+  return g.burstAt > 0 && sim.elapsedTicks >= g.burstAt && sim.elapsedTicks < g.burstAt + BURST_TICKS;
+}
+
+function burstPace(sim, g, seen, pace) {
+  const tick = sim.elapsedTicks;
+  if (!seen || !BURST_PACE[sim.tier]) {
+    g.burstAt = 0;
+    return pace;
+  }
+  if (tick >= (g.nextBurst || 0) && Math.hypot(g.position[0] - sim.player[0], g.position[1] - sim.player[1]) <= BURST_RANGE) {
+    g.burstAt = tick + BURST_WARNING;
+    g.nextBurst = g.burstAt + BURST_TICKS + BURST_RECOVERY;
+    sim.emit('pursuit', g.position, g.guardId);
+  }
+  if (!bursting(sim, g)) return pace;
+  return BURST_PACE[sim.tier] / GUARD_CHASE_SPEED_RATIOS[g.grade];
+}
+
+// Guards who may answer one report. Deeper sectors commit another once the
+// trace runs hot, and everyone left keeps a territory.
+function responderCap(sim, spec) {
+  return spec.responders + (sim.tier >= 5 && sim.trace >= 50 ? 1 : 0);
+}
+
+// An interceptor does not run to where the runner was seen. From that fixed
+// report it heads for the stretch leading to whatever is still worth guarding.
+function cutOff(sim, g) {
+  const open = sim.quotaMet ? [sim.level.extraction] : sim.level.terminals.filter((t) => !t.completed).map((t) => t.position);
+  const [x, y] = worldToTile(g.lastKnown);
+  let i = y * sim.width + x, map = null;
+  for (const goal of open) {
+    const m = sim.navigationMap(worldToTile(goal));
+    if (m[i] >= 0 && (!map || m[i] < map[i])) map = m;
+  }
+  if (!map) return;
+  for (let n = 0; n < CUTOFF_TILES && map[i] > 0; n++) {
+    i = [1, -1, sim.width, -sim.width].map((d) => i + d).find((j) => map[j] === map[i] - 1);
+  }
+  g.lastKnown = new Float32Array(tileCenter(i % sim.width, Math.floor(i / sim.width)));
+  const [u, v] = worldToTile(g.position);
+  g.modeSeconds = Math.min(12, Math.max(g.modeSeconds, sim.navigationMap(worldToTile(g.lastKnown))[v * sim.width + u] * 0.42 + 1.5));
+}
 
 const { PATROL, INVESTIGATE, SEARCH, CHASE, RETURN } = GUARD_MODE;
 const DT = 1 / SIM_HZ;
-const CARDINALS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-const MAX_TERMINALS = 3;
-const CAMERA_RANGES = [0.8, 0.65, 0.5];
 const CAMERA_NOTICE_FREEZE = 0.35;
 const DISPATCH_RADIUS = 440;
 const GUARD_SPACING = 22;
@@ -58,12 +198,28 @@ const SPACING_STEP = 2.0;
 // Core walking paces (px/s) before the grade multiplier.
 const PATROL_SPEED = 54.0;
 const SEARCH_SPEED = 69.0;
-// Chasers run at 90% of the core chase pace (below the runner's walk), then
-// tire from 2 s into a sprint down to 60% of it by 6 s.
-const CHASE_SPEED_SCALE = 0.9;
+// Share of the core chase pace (always below the runner's walk) at the start
+// of a pursuit, and once a chaser tires between 2 s and 6 s into it. Early
+// sectors forgive a sighting. Core guards keep coming until sight is broken.
+const CHASE_PACE = [0, 0.9, 0.9, 0.92, 0.95, 0.98, 1.0];
+const TIRED_PACE = [0, 0.54, 0.58, 0.68, 0.8, 0.92, 1.0];
 const FATIGUE_START = 2.0;
 const FATIGUE_END = 6.0;
-const FATIGUE_FLOOR = 0.6;
+// Burst speed over the runner's walk, by sector. Zero never bursts.
+const BURST_PACE = [0, 0, 0, 1.08, 1.16, 1.22, 1.26];
+const BURST_RANGE = 145;
+const BURST_WARNING = 27; // ticks
+const BURST_TICKS = 84;
+const BURST_RECOVERY = 270;
+// Once the building alarm sounds, guards answering it run and patrols quicken.
+const ALARM_HUSTLE = 1.4;
+const ALARM_PATROL = 1.3;
+// A guard in full burst tackles in less than half the usual windup.
+const TACKLE_RANGE = 22;
+const TACKLE_RATE = 1.6;
+const DASH_NOISE = [0, 1, 1, 1.1, 1.3, 1.5, 1.7];
+// How far ahead of a reported runner an interceptor sets up, in tiles.
+const CUTOFF_TILES = 9;
 // A pulse dazzles guards within its radius for this long; a chaser it breaks
 // searches for the core pulse time.
 const GUARD_DAZZLE_SECONDS = 1.5;
@@ -72,16 +228,8 @@ const PULSE_SEARCH_SECONDS = 2.5;
 // the spot like a core search (radius px, turn rad/s).
 const LOST_RADIUS = 18;
 const LOST_TURN_SPEED = 1.45;
-// Route weight of a data room on levels 1-2: the first patrols teach reading a
-// route without standing over the objective.
-const EARLY_TERMINAL_ROOM_WEIGHT = -1.5;
-
-const specFor = (tier) => TACTICAL_SPECS[tier] || TACTICAL_SPECS[6];
-const key = (x, y) => `${x},${y}`;
-const manhattan = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
 const ease = (u) => u * u * (3 - 2 * u);
 const wrapAngle = (a) => a - TAU * Math.floor((a + Math.PI) / TAU);
-const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 
 // Camera sweep position in [-1, 1] after t seconds: ease across, hold, ease back, hold.
 export function cameraSweepOffset(t, move, hold) {
@@ -102,453 +250,6 @@ export function cameraSweepCovers(level, blocked, camera, point) {
   return cameraCanSweepPosition(level.grid, blocked, camera.position, center, point, range);
 }
 
-function walkable(ctx, x, y) {
-  return ctx.grid.inside(x, y) && ctx.grid.get(x, y) !== TILE_WALL && !ctx.blocked.has(key(x, y));
-}
-
-function openAround(ctx, x, y) {
-  let open = 0;
-  for (const [dx, dy] of AROUND) if (walkable(ctx, x + dx, y + dy)) open += 1;
-  return open;
-}
-
-function clearLine(ctx, a, b) {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const distance = Math.hypot(dx, dy);
-  for (let s = 12; s < distance; s += 12) {
-    const tx = Math.floor((a[0] + (dx * s) / distance) / TILE_SIZE);
-    const ty = Math.floor((a[1] + (dy * s) / distance) / TILE_SIZE);
-    if (!walkable(ctx, tx, ty)) return false;
-  }
-  return true;
-}
-
-function rayLength(ctx, origin, angle) {
-  const cx = Math.cos(angle);
-  const cy = Math.sin(angle);
-  let d = 0;
-  while (d < CAMERA_VISION_DISTANCE) {
-    d += 14;
-    if (!walkable(ctx, Math.floor((origin[0] + cx * d) / TILE_SIZE), Math.floor((origin[1] + cy * d) / TILE_SIZE))) break;
-  }
-  return Math.min(d, CAMERA_VISION_DISTANCE);
-}
-
-// First maximal element in iteration order.
-function pick(points, score) {
-  let best = null;
-  let bestScore = -Infinity;
-  for (const point of points) {
-    const s = score(point);
-    if (s > bestScore) {
-      best = point;
-      bestScore = s;
-    }
-  }
-  return best;
-}
-
-function roomCells(room, visit) {
-  for (let y = room.y + 1; y < room.y + ROOM_HEIGHT_TILES; y++) {
-    for (let x = room.x + 1; x < room.x + ROOM_WIDTH_TILES; x++) visit(x, y);
-  }
-}
-
-// ------------------------------------------------------------------ terminals
-// Select well-spaced terminals and assign values summing exactly to quota.
-function pruneExactQuotaTerminals(level, spawnTile) {
-  const quota = level.quota;
-  const targetCount = Math.min(
-    level.terminals.length,
-    Math.max(Math.ceil(quota / 3), Math.min(MAX_TERMINALS, Math.ceil(quota / 2))),
-  );
-  const scored = level.terminals.map((t) => {
-    const tile = worldToTile(t.position);
-    const room = level.rooms[roomAtTile(level.rooms, tile[0], tile[1])];
-    const specBonus = (room.role === 'vault' || room.role === 'server' || room.role === 'security') ? 10 : room.role === 'lab' ? 5 : 0;
-    return { t, tile, score: manhattan(tile, spawnTile) + specBonus };
-  }).sort((a, b) => b.score - a.score);
-
-  const chosen = [scored[0]];
-  const rest = scored.slice(1);
-  while (chosen.length < targetCount && rest.length) {
-    let bestIdx = 0;
-    let bestVal = -Infinity;
-    for (let i = 0; i < rest.length; i++) {
-      let minSep = Infinity;
-      for (const c of chosen) minSep = Math.min(minSep, manhattan(rest[i].tile, c.tile));
-      const val = minSep * 1.6 + rest[i].score * 0.4;
-      if (val > bestVal) {
-        bestVal = val;
-        bestIdx = i;
-      }
-    }
-    chosen.push(rest.splice(bestIdx, 1)[0]);
-  }
-
-  chosen.sort((a, b) => b.score - a.score);
-  const values = new Array(chosen.length).fill(1);
-  let remaining = quota - chosen.length;
-  for (let pass = 0; pass < 3 && remaining > 0; pass++) {
-    for (let i = 0; i < values.length && remaining > 0; i++) {
-      if (values[i] < 3) {
-        values[i] += 1;
-        remaining -= 1;
-      }
-    }
-  }
-  return chosen.map((entry, idx) => ({
-    terminalId: idx,
-    position: new Float32Array(entry.t.position),
-    value: values[idx],
-    hackSeconds: 0.78 + 0.22 * values[idx],
-    progress: 0.0,
-    completed: false,
-  }));
-}
-
-// ------------------------------------------------------------------- cameras
-// Rooms ranked for surveillance: terminal rooms, extraction neighbours, junctions.
-function cameraRooms(ctx) {
-  const { level, rng } = ctx;
-  const exitNeighbours = new Set(level.adjacency.get(ctx.exitId) || []);
-  return level.rooms.slice(1, -1).map((room) => {
-    let priority = (level.adjacency.get(room.roomId) || []).length * 2 + rng.random();
-    if (ctx.terminalRooms.has(room.roomId)) priority += 12;
-    if (exitNeighbours.has(room.roomId)) priority += 6;
-    if (room.role === 'security' || room.role === 'vault' || room.role === 'server') priority += 4;
-    return { room, priority };
-  }).sort((a, b) => b.priority - a.priority).map((entry) => entry.room);
-}
-
-function cameraKeepsFairness(ctx, probe, cameras) {
-  const { level, blocked } = ctx;
-  if (cameraSweepCovers(level, blocked, probe, level.spawn)) return false;
-  if (cameraSweepCovers(level, blocked, probe, level.extraction)) return false;
-  for (const door of ctx.spawnDoors) if (cameraSweepCovers(level, blocked, probe, tileCenter(door[0], door[1]))) return false;
-  for (const approaches of ctx.approaches) {
-    let safe = 0;
-    for (const point of approaches) {
-      if (cameraSweepCovers(level, blocked, probe, point)) continue;
-      if (cameras.some((camera) => cameraSweepCovers(level, blocked, camera, point))) continue;
-      safe += 1;
-    }
-    if (safe < 2) return false;
-  }
-  return true;
-}
-
-function bestCameraIn(ctx, room, cameras) {
-  const { level, rng } = ctx;
-  const tiles = [];
-  roomCells(room, (x, y) => {
-    if (ctx.grid.get(x, y) !== TILE_FLOOR || ctx.blocked.has(key(x, y)) || !ctx.reachable.has(key(x, y))) return;
-    const tile = [x, y];
-    if (manhattan(tile, ctx.spawnTile) < 7 || manhattan(tile, ctx.exitTile) < 5) return;
-    if (ctx.terminalTiles.some((t) => manhattan(tile, t) < 3)) return;
-    if (ctx.doorTiles.some((d) => manhattan(tile, d) < 2)) return;
-    if (cameras.some((c) => manhattan(tile, worldToTile(c.position)) < 5)) return;
-    let walls = 0;
-    for (const [dx, dy] of CARDINALS) if (ctx.grid.get(x + dx, y + dy) === TILE_WALL) walls += 1;
-    if (walls) tiles.push({ tile, walls, order: rng.random() });
-  });
-  tiles.sort((a, b) => b.walls - a.walls || a.order - b.order);
-  const roomDoors = level.doors.filter((d) => d.roomA === room.roomId || d.roomB === room.roomId);
-  const phase = rng.uniform(0.0, TAU / 16);
-  let best = null;
-  for (const { tile } of tiles.slice(0, 8)) {
-    const position = tileCenter(tile[0], tile[1]);
-    for (let i = 0; i < 16; i++) {
-      const center = phase + (i * TAU) / 16;
-      const reach = rayLength(ctx, position, center);
-      if (reach < 96) continue;
-      for (const range of CAMERA_RANGES) {
-        const probe = { position, sweepCenter: center, sweepRange: range };
-        let doors = 0;
-        for (const d of roomDoors) if (cameraSweepCovers(level, ctx.blocked, probe, tileCenter(d.tile[0], d.tile[1]))) doors += 1;
-        const score = doors * 120 + reach + 0.4 * (rayLength(ctx, position, center - range) + rayLength(ctx, position, center + range)) + range * 60;
-        if (best && score <= best.score) continue;
-        if (!cameraKeepsFairness(ctx, probe, cameras)) continue;
-        best = { score, position, center, range };
-      }
-    }
-  }
-  return best;
-}
-
-function placeCameras(ctx, count) {
-  const cameras = [];
-  const rooms = cameraRooms(ctx);
-  const usedRooms = new Set();
-  for (let pass = 0; pass < 2 && cameras.length < count; pass++) {
-    for (const room of rooms) {
-      if (cameras.length >= count) break;
-      if (pass === 0 && usedRooms.has(room.roomId)) continue;
-      const best = bestCameraIn(ctx, room, cameras);
-      if (!best) continue;
-      usedRooms.add(room.roomId);
-      const move = ctx.rng.uniform(2.3, 3.5);
-      const hold = ctx.rng.uniform(0.8, 1.4);
-      const phase = ctx.rng.uniform(0, 2 * (move + hold));
-      const angle = best.center + best.range * cameraSweepOffset(phase, move, hold);
-      cameras.push({
-        cameraId: cameras.length,
-        position: best.position,
-        angle,
-        baseAngle: angle,
-        sweep: 0.0,
-        speed: 0.0,
-        disabledFor: 0.0,
-        detected: false,
-        awareness: 0.0,
-        sweepCenter: best.center,
-        sweepRange: best.range,
-        sweepMove: move,
-        sweepHold: hold,
-        sweepPhase: phase,
-      });
-    }
-  }
-  return cameras;
-}
-
-// -------------------------------------------------------------------- guards
-// Tiles a guard may stop and look around from.
-function lookPoints(ctx, room, strict) {
-  const points = [];
-  roomCells(room, (x, y) => {
-    if (ctx.grid.get(x, y) !== TILE_FLOOR || ctx.blocked.has(key(x, y)) || !ctx.reachable.has(key(x, y))) return;
-    const tile = [x, y];
-    if (manhattan(tile, ctx.spawnTile) < 8 || manhattan(tile, ctx.exitTile) < 6) return;
-    if (ctx.terminalTiles.some((t) => manhattan(tile, t) < (strict ? 3 : 2))) return;
-    if (ctx.doorTiles.some((d) => manhattan(tile, d) < 2)) return;
-    if (ctx.exitDoors.some((d) => manhattan(tile, d) < 4)) return;
-    if (ctx.cameraTiles.some((c) => same(c, tile))) return;
-    if (openAround(ctx, x, y) < (strict ? 6 : 4)) return;
-    if (strict) {
-      const c = tileCenter(x, y);
-      if (Math.hypot(c[0] - ctx.level.spawn[0], c[1] - ctx.level.spawn[1]) < 330 && clearLine(ctx, c, ctx.level.spawn)) return;
-    }
-    points.push(tile);
-  });
-  return points;
-}
-
-function central(room, points) {
-  const [cx, cy] = room.centerTile;
-  return pick(points, (p) => -manhattan(p, [cx, cy]));
-}
-
-function beatRoute(pts, a, b, door) {
-  const A = pts.get(a);
-  const B = pts.get(b);
-  if (!A.length || !B.length) return null;
-  const a1 = pick(A, (p) => manhattan(p, door));
-  const b1 = pick(B, (p) => manhattan(p, door));
-  const b2 = pick(B.filter((p) => manhattan(p, door) >= 3 && manhattan(p, b1) >= 3), (p) => manhattan(p, b1));
-  const a2 = pick(A.filter((p) => manhattan(p, door) >= 3 && manhattan(p, a1) >= 3), (p) => manhattan(p, a1));
-  const points = [a1, b1];
-  const dwell = [2.0, 1.8];
-  for (const extra of [b2, a2]) {
-    if (!extra) continue;
-    points.push(extra);
-    dwell.push(1.1);
-  }
-  return points.length < 3 ? null : { kind: 'beat', rooms: [a, b], points, dwell, amp: 0.85 };
-}
-
-function loopRoute(level, pts, ids) {
-  const points = [];
-  for (const id of ids) {
-    const p = central(level.rooms[id], pts.get(id));
-    if (!p) return null;
-    points.push(p);
-  }
-  return { kind: 'loop', rooms: ids, points, dwell: [1.5, 1.5, 1.5, 1.5], amp: 0.8 };
-}
-
-function walkerRoute(level, pts, ids, doorAB, doorBC) {
-  const [a, b, c] = ids;
-  const pa = pick(pts.get(a), (p) => manhattan(p, doorAB));
-  const pb = pick(pts.get(b), (p) => -(manhattan(p, doorAB) + manhattan(p, doorBC)));
-  const pc = pick(pts.get(c), (p) => manhattan(p, doorBC));
-  if (!pa || !pb || !pc) return null;
-  return { kind: 'walker', rooms: ids, points: [pa, pb, pc, pb], dwell: [1.9, 0, 1.9, 0], amp: 0.9 };
-}
-
-function sentryRoute(level, pts, id) {
-  const R = pts.get(id);
-  const post = central(level.rooms[id], R);
-  if (!post) return null;
-  const near = R.filter((p) => manhattan(p, post) >= 2 && manhattan(p, post) <= 4);
-  const s1 = pick(near, (p) => manhattan(p, post) * 4 + Math.abs(p[0] - post[0]));
-  if (!s1) return null;
-  const s2 = pick(near.filter((p) => manhattan(p, s1) >= 3), (p) => manhattan(p, s1));
-  if (!s2) return null;
-  return { kind: 'sentry', rooms: [id], points: [post, s1, s2], dwell: [3.0, 1.3, 1.3], amp: 1.1 };
-}
-
-function sweepRoute(level, pts, id) {
-  const R = pts.get(id);
-  const center = level.rooms[id].centerTile;
-  const p1 = pick(R, (p) => manhattan(p, center));
-  if (!p1) return null;
-  const p2 = pick(R, (p) => manhattan(p, p1));
-  const p3 = pick(R, (p) => Math.min(manhattan(p, p1), manhattan(p, p2)));
-  if (!p3 || manhattan(p3, p1) < 3 || manhattan(p3, p2) < 3) return null;
-  return { kind: 'sweep', rooms: [id], points: [p1, p2, p3], dwell: [1.5, 1.5, 1.5], amp: 0.9 };
-}
-
-function routeCandidates(ctx, tier, strict) {
-  const { level } = ctx;
-  const cols = Math.max(...level.rooms.map((r) => r.column)) + 1;
-  const interior = (id) => id > 0 && id < ctx.exitId;
-  const pts = new Map(level.rooms.map((room) => [room.roomId, interior(room.roomId) ? lookPoints(ctx, room, strict) : []]));
-  const doorOf = new Map(level.doors.map((d) => [key(Math.min(d.roomA, d.roomB), Math.max(d.roomA, d.roomB)), d.tile]));
-  const door = (a, b) => doorOf.get(key(Math.min(a, b), Math.max(a, b)));
-  const routes = [];
-  for (const d of level.doors) {
-    if (!interior(d.roomA) || !interior(d.roomB)) continue;
-    routes.push(beatRoute(pts, d.roomA, d.roomB, d.tile), beatRoute(pts, d.roomB, d.roomA, d.tile));
-  }
-  for (const room of level.rooms) {
-    const id = room.roomId;
-    if (!interior(id)) continue;
-    if (room.column + 1 < cols && level.rooms[id + cols]) {
-      const ids = [id, id + 1, id + cols + 1, id + cols];
-      const doors = [door(ids[0], ids[1]), door(ids[1], ids[2]), door(ids[2], ids[3]), door(ids[3], ids[0])];
-      if (ids.every(interior) && doors.every(Boolean)) routes.push(loopRoute(level, pts, ids));
-    }
-    for (const step of [1, cols]) {
-      const a = id - step;
-      const c = id + step;
-      if (step === 1 && (room.column === 0 || room.column === cols - 1)) continue;
-      if (!interior(a) || !interior(c) || !level.rooms[c]) continue;
-      const ab = door(a, id);
-      const bc = door(id, c);
-      if (ab && bc) routes.push(walkerRoute(level, pts, [a, id, c], ab, bc));
-    }
-    if (tier >= 3 && ctx.terminalRooms.has(id)) routes.push(sentryRoute(level, pts, id));
-    routes.push(sweepRoute(level, pts, id));
-  }
-  return routes.filter(Boolean).map((route) => ({ ...route, jitter: ctx.rng.random() * 0.4, used: 0 }));
-}
-
-const KIND_BONUS = { beat: 1.0, loop: 1.3, walker: 0.9, sentry: 1.2, sweep: 0.1 };
-
-function chooseRoutes(ctx, count, tier) {
-  const { level } = ctx;
-  let candidates = routeCandidates(ctx, tier, true);
-  if (candidates.length < Math.min(count, 2)) candidates = candidates.concat(routeCandidates(ctx, tier, false));
-  const highValue = (id) => ['vault', 'server', 'security'].includes(level.rooms[id].role);
-  const weight = (id) => 1 + (ctx.terminalRooms.has(id) ? (tier <= 2 ? EARLY_TERMINAL_ROOM_WEIGHT : 2) : 0) + ((level.adjacency.get(id) || []).length >= 3 ? 0.6 : 0);
-  const covered = new Map();
-  const kinds = new Map();
-  const chosen = [];
-  while (chosen.length < count && candidates.length) {
-    let best = null;
-    let bestScore = -Infinity;
-    for (const route of candidates) {
-      let score = KIND_BONUS[route.kind] - 0.9 * (kinds.get(route.kind) || 0) + route.jitter - 20 * route.used;
-      if (route.kind === 'loop' && tier < 4) score -= 1.5;
-      if (route.kind === 'sentry' && highValue(route.rooms[0])) score += 0.8;
-      for (const id of route.rooms) score += covered.has(id) ? -3.5 * covered.get(id) : weight(id);
-      if (score > bestScore) {
-        best = route;
-        bestScore = score;
-      }
-    }
-    best.used += 1;
-    chosen.push(best);
-    kinds.set(best.kind, (kinds.get(best.kind) || 0) + 1);
-    for (const id of best.rooms) covered.set(id, (covered.get(id) || 0) + 1);
-  }
-  return chosen;
-}
-
-function guardGrade(tier, index, total) {
-  const fromEnd = total - 1 - index;
-  if (tier === 4) return fromEnd === 0 ? 1 : 0;
-  if (tier === 5) return fromEnd === 0 ? 2 : fromEnd === 1 ? 1 : 0;
-  if (tier >= 6) return fromEnd === 0 ? 2 : fromEnd <= 2 ? 1 : 0;
-  return 0;
-}
-
-function placeGuards(ctx, count, tier) {
-  const routes = chooseRoutes(ctx, count, tier);
-  const starts = [];
-  const guards = [];
-  routes.forEach((route, index) => {
-    const n = route.points.length;
-    let startIndex = 0;
-    let bestScore = -Infinity;
-    for (let k = 0; k < n; k++) {
-      const tile = route.points[k];
-      if (starts.some((s) => same(s.tile, tile))) continue;
-      const c = tileCenter(tile[0], tile[1]);
-      let spread = 640;
-      for (const s of starts) spread = Math.min(spread, Math.hypot(c[0] - s.c[0], c[1] - s.c[1]));
-      const fromSpawn = Math.min(900, Math.hypot(c[0] - ctx.level.spawn[0], c[1] - ctx.level.spawn[1]));
-      const score = spread + 0.25 * fromSpawn - (route.dwell[k] === 0 ? 400 : 0);
-      if (score > bestScore) {
-        bestScore = score;
-        startIndex = k;
-      }
-    }
-    const start = route.points[startIndex];
-    starts.push({ tile: start, c: tileCenter(start[0], start[1]) });
-    const order = [];
-    for (let k = 1; k <= n; k++) order.push((startIndex + k) % n);
-    guards.push({
-      guardId: index,
-      position: tileCenter(start[0], start[1]),
-      patrol: order.map((k) => tileCenter(route.points[k][0], route.points[k][1])),
-      patrolDwell: order.map((k) => route.dwell[k]),
-      lookAmp: route.amp,
-      routeKind: route.kind,
-      grade: guardGrade(tier, index, routes.length),
-    });
-  });
-  return guards;
-}
-
-export function generateTacticalLevel(seed, tier) {
-  const gen = new LevelGenerator();
-  const level = gen.generate(seed, tier);
-  const spec = specFor(tier);
-  const rng = new Generator(new SeedSequence([seed, tier, 9001]).generateState32(1)[0]);
-  const blocked = blockedTiles(level.props);
-  const spawnTile = worldToTile(level.spawn);
-  const exitId = level.rooms.length - 1;
-  const touching = (id) => level.doors.filter((d) => d.roomA === id || d.roomB === id).map((d) => d.tile);
-
-  level.terminals = pruneExactQuotaTerminals(level, spawnTile);
-  level.pulseCharges = Math.max(level.pulseCharges, spec.pulseCharges);
-  level.responseDrones = spec.drones;
-  level.droneTraceThreshold = spec.droneTrace;
-
-  const terminalTiles = level.terminals.map((t) => worldToTile(t.position));
-  const ctx = {
-    level, gen, rng, blocked, grid: level.grid, spawnTile, exitId,
-    exitTile: worldToTile(level.extraction),
-    reachable: floodFill(level.grid, spawnTile, blocked),
-    doorTiles: level.doors.map((d) => d.tile),
-    exitDoors: touching(exitId),
-    spawnDoors: touching(0),
-    terminalTiles,
-    terminalRooms: new Set(terminalTiles.map(([x, y]) => roomAtTile(level.rooms, x, y))),
-    approaches: level.terminals.map((t) => gen.terminalApproachTiles(level, t, false, blocked).map(([x, y]) => tileCenter(x, y))),
-    cameraTiles: [],
-  };
-
-  level.cameras = placeCameras(ctx, spec.cameras);
-  ctx.cameraTiles = level.cameras.map((c) => worldToTile(c.position));
-  level.guards = placeGuards(ctx, spec.guards, tier);
-  level.tactical = true;
-  return level;
-}
-
 // ------------------------------------------------------------------- runtime
 function tacticalState(sim) {
   const level = sim.level;
@@ -558,7 +259,7 @@ function tacticalState(sim) {
   const n = level.guards.length;
   state = {
     level,
-    spec: specFor(level.tier),
+    spec: SECTORS[level.tier],
     camAw: new Float64Array(cams),
     camDet: new Uint8Array(cams),
     camT: Float64Array.from(level.cameras, (c) => c.sweepPhase || 0),
@@ -591,7 +292,15 @@ function tacticalState(sim) {
 export function beforeTacticalTick(sim) {
   if (!sim.level.tactical) return;
   const state = tacticalState(sim);
+  const h = sim.level.heist;
   const cams = sim.level.cameras;
+  if (h.effectUntil > sim.elapsedTicks && ['security', 'jam'].includes(h.design.effect)) {
+    for (const g of sim.level.guards) {
+      if (h.design.effect === 'security' || Math.hypot(g.position[0] - h.effectAt[0], g.position[1] - h.effectAt[1]) < 480) {
+        g.radioJammedFor = Math.max(g.radioJammedFor, 2 * DT);
+      }
+    }
+  }
   for (let i = 0; i < cams.length; i++) {
     const cam = cams[i];
     state.camAw[i] = cam.awareness;
@@ -687,11 +396,10 @@ function dispatch(sim, g, index, point) {
   sim.emit('radio', g.position, index);
 }
 
-// Chase speed relative to the core pace: slower than the runner from the
-// start, and winded after a few seconds of sprinting.
-export function chasePace(seconds) {
+// Chase speed relative to the core pace.
+export function chasePace(seconds, tier) {
   const k = Math.min(1, Math.max(0, (seconds - FATIGUE_START) / (FATIGUE_END - FATIGUE_START)));
-  return CHASE_SPEED_SCALE * (1 - (1 - FATIGUE_FLOOR) * k);
+  return CHASE_PACE[tier] + (TIRED_PACE[tier] - CHASE_PACE[tier]) * k;
 }
 
 // Tactical rules pass, applied identically for Watch AI, Play and ghost runs.
@@ -729,6 +437,7 @@ export function stepTacticalSecurity(sim, dt = DT) {
   // 1. Pursuit coordination: cap the guards answering one incident. Guards
   //    radioed past the cap keep to their own route or search.
   let responders = 0;
+  const cap = responderCap(sim, spec);
   const fresh = state.fresh;
   fresh.length = 0;
   for (let i = 0; i < guards.length; i++) {
@@ -749,8 +458,9 @@ export function stepTacticalSecurity(sim, dt = DT) {
     fresh.sort((a, b) => reach(a) - reach(b) || a - b);
   }
   for (const i of fresh) {
-    if (responders < spec.responders) {
+    if (responders < cap) {
       responders += 1;
+      if (guards[i].grade === 1 && sim.tier >= 4) cutOff(sim, guards[i]);
       sim.emit('radio', guards[i].position, i);
     } else {
       holdPost(sim, state, guards[i], i);
@@ -775,7 +485,8 @@ export function stepTacticalSecurity(sim, dt = DT) {
     }
     if (!cam.detected || state.camDet[i]) continue;
     sim.emit('detected', cam.position, 1.0);
-    let sends = Math.min(spec.cameraDispatch, spec.responders - responders);
+    if (sim.level.heist.design.effect === 'security' && sim.level.heist.effectUntil >= sim.elapsedTicks) continue;
+    let sends = Math.min(spec.cameraDispatch, cap - responders);
     while (sends > 0) {
       let best = -1;
       let bestDistance = DISPATCH_RADIUS;
@@ -796,16 +507,23 @@ export function stepTacticalSecurity(sim, dt = DT) {
   }
 
   // 3. Chases: no tracking through walls (out of sight, a chaser runs to
-  //    where it last saw the runner) and a pace below the runner's walk.
+  //    where it last saw the runner) and a telegraphed burst at close range.
   for (let i = 0; i < guards.length; i++) {
     const g = guards[i];
     if (g.mode !== CHASE) {
+      g.burstAt = 0;
       state.chaseTime[i] = 0;
+      if (sim.level.heist.alarmTick !== null) {
+        const extra = (isRadioed(g.mode, g.stimulus) ? ALARM_HUSTLE : ALARM_PATROL) - 1;
+        sim.moveMobile(g.position, (g.position[0] - state.x[i]) * extra, (g.position[1] - state.y[i]) * extra, 7);
+      }
       continue;
     }
     state.chaseTime[i] += DT;
-    const pace = chasePace(state.chaseTime[i]);
+    const reach = Math.hypot(g.position[0] - sim.player[0], g.position[1] - sim.player[1]);
+    if (g.attackWindup > 0 && reach <= TACKLE_RANGE && bursting(sim, g)) g.attackWindup += TACKLE_RATE * DT;
     const seen = g.awareness > state.awareness[i] || (g.awareness >= 1 && state.awareness[i] >= 1);
+    const pace = burstPace(sim, g, seen, chasePace(state.chaseTime[i], sim.tier));
     if (!seen && state.mode[i] === CHASE) {
       g.position[0] = state.x[i];
       g.position[1] = state.y[i];
@@ -827,6 +545,8 @@ export function stepTacticalSecurity(sim, dt = DT) {
     g.velocity[0] *= pace;
     g.velocity[1] *= pace;
   }
+
+  updateHeist(sim);
 
   // 4. Patrol dwells: glance left and right, then turn toward the next leg.
   for (let i = 0; i < guards.length; i++) {

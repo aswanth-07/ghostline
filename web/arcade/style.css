@@ -72,6 +72,7 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius
 .muted-sm { font-size: 12.5px; color: var(--muted); line-height: 1.55; }
 .tone-amber { color: var(--amber) !important; }
 .tone-green { color: var(--green) !important; }
+.tone-violet { color: #B9A8F5 !important; }
 .tone-danger { color: var(--danger) !important; }
 
 #screen { position: absolute; inset: 0; display: block; touch-action: none; }
@@ -196,6 +197,8 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius
 .term-pips i[data-state="active"]::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--p, 0) * 100%); background: var(--amber); }
 .term-pips i[data-state="active"] { box-shadow: 0 0 0 1px rgba(223, 170, 72, 0.6); }
 .term-pips i[data-state="skip"] { opacity: 0.25; }
+.term-pips i.vault { flex: 1.8; max-width: 72px; background: rgba(120, 183, 216, 0.2); }
+.heist-status { margin-top: 8px; font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-objective.done { border-color: rgba(78, 190, 134, 0.5); }
 .hud-objective.done .obj-label, .hud-objective.done .obj-count { color: var(--green); }
 .hud-objective.done .obj-label::after { content: ' →'; }
@@ -314,6 +317,11 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius
 .ability.low > .ico { color: var(--faint); }
 .ability.low .meter i { background: var(--danger); }
 .ability.cool > .ico { opacity: 0.45; }
+/* Winded: no dash until the bar passes the mark at 35% */
+.winded .meter, .winded .touch-meter { position: relative; }
+.winded .meter::after, .winded .touch-meter::after { content: ''; position: absolute; top: 0; bottom: 0; left: 35%; width: 2px; background: #FFF; }
+.winded .touch-meter i { background: var(--danger); }
+.touch-action.winded { color: var(--faint); }
 .charges { display: flex; gap: 5px; height: 10px; align-items: center; }
 .charges i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(157, 140, 224, 0.7); }
 .charges i.on { background: var(--violet); border-color: var(--violet); }
@@ -368,6 +376,8 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius
 .threat-list .ico { color: var(--faint); }
 .key-rows { display: grid; grid-template-columns: auto 1fr; gap: 7px 10px; align-items: center; font-size: 13px; color: var(--muted); }
 .key-rows dt { justify-self: start; }
+.heist-tip { padding: 12px 22px; border-top: 1px solid var(--rule); font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.heist-tip b { color: var(--text); }
 .brief-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 22px; border-top: 1px solid var(--rule); }
 .brief-hint { font-family: var(--mono); font-size: 12px; color: var(--muted); animation: breathe 1.8s ease-in-out infinite; }
 .brief-hint b { color: var(--text); font-size: 14px; }
@@ -588,6 +598,12 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius
 .cmp-bar i { display: block; height: 100%; border-radius: 4px; background: #ECEEF2; transform-origin: left; animation: grow 0.8s 0.5s var(--ease) both; }
 .cmp-row.ai .cmp-bar i { background: var(--steel); }
 .cmp-foot { margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.heist-splits { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--rule); }
+.heist-splits div { display: flex; flex-direction: column; justify-content: space-between; }
+.heist-splits dt { font-size: 11px; line-height: 1.3; color: var(--faint); }
+.heist-splits dd { margin-top: 3px; font-family: var(--mono); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.route-card .route-time { width: 100%; margin-top: 10px; accent-color: var(--steel-hi); }
+#split-time { display: block; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .route-card canvas { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--rule); }
 .route-card figcaption { margin-top: 8px; font-size: 10.5px; }
 
@@ -773,6 +789,9 @@ input[type="range"] { width: 140px; accent-color: var(--steel); cursor: pointer;
   .rank-medal { width: 76px; height: 76px; border-radius: 18px; }
   .rank-letter { font-size: 40px; }
   .stat-cards dd { font-size: 19px; }
+  .phase-banner { top: calc(286px + var(--safe-top)); font-size: 15px; letter-spacing: 0.12em; }
+  .phase-banner[data-phase="3"] { padding: 8px 20px; }
+  .mission-view:has(#heist-status:not([hidden])) .hud-feed { top: calc(180px + var(--safe-top)); }
   .random-controls, .random-btns { width: 100%; }
   .random-controls label { flex: 1; }
   .random-controls input { width: 100%; }

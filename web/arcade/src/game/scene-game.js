@@ -55,7 +55,7 @@ export class GameScene {
     this.app.world.userZoom = 1;
     this.app.inspector.reset();
     this.session.onEvents((events) => this.onEvents(events));
-    this.cues = new MissionCues();
+    this.cues = new MissionCues(this.session.sim);
     this.paused = false;
     this.debrief = null;
     this.rank = null;
@@ -77,7 +77,7 @@ export class GameScene {
   // The first launch of a sector shows a briefing; retries go straight in.
   // Watch mode (and debug sessions) dismiss it automatically after a countdown.
   makeBriefing() {
-    const key = `${this.map.id}:${this.map.seed}:${this.mode}:${this.tactical}`;
+    const key = `${this.map.id}:${this.map.tier}:${this.map.seed}:${this.mode}:${this.tactical}`;
     if (this.briefed.has(key)) return null;
     this.briefed.add(key);
     const auto = this.mode === 'watch' || this.app.debug;
@@ -198,7 +198,7 @@ export class GameScene {
       if (token !== this.ghostToken || this.app.scene !== this) return;
       this.ghost = ghost;
       this.ghostLoading = false;
-      this.app.shell.toast(`AI Ghost ready (${ghost.durationSeconds.toFixed(1)}s on this layout)`);
+      this.app.shell.toast(`AI ghost ${ghost.success ? 'extracted' : 'failed'} (${ghost.durationSeconds.toFixed(1)}s on this layout)`);
       this.app.shell.refreshControls();
     }).catch(() => {
       if (token !== this.ghostToken) return;

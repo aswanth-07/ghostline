@@ -591,6 +591,36 @@ const SOUNDS = {
     this.tone({ freq: NOTE(k + 19), time: 0.15, duration: 0.6, volume: 0.035, cutoff: 5000 });
     this.noise({ filter: 'highpass', cutoff: 5000, duration: 0.03, volume: 0.03 });
   },
+  // Heist beats. The alarm is the loudest thing in the building.
+  vault_open() {
+    const k = this.key;
+    this.impact(1.2);
+    for (let i = 0; i < 4; i++) this.klaxon(0.1 + i * 0.46);
+    this.tone({ type: 'sawtooth', freq: NOTE(k), to: NOTE(k + 12), glide: 1.6, attack: 0.2, duration: 1.9, volume: 0.08, cutoff: 400, cutTo: 2600 });
+    this.noise({ filter: 'lowpass', cutoff: 200, cutTo: 2200, attack: 0.5, duration: 1.4, volume: 0.2, time: 0.2 });
+    this.tone({ freq: 62, to: 40, time: 0.05, duration: 0.9, volume: 0.3, cutoff: 220 });
+    this.duck(0.6, 1.6);
+  },
+  system_offline() {
+    this.noise({ filter: 'highpass', cutoff: 2600, duration: 0.08, volume: 0.14 });
+    [0, -3, -7, -12].forEach((n, i) => this.tone({ type: 'triangle', freq: NOTE(this.key + 36 + n), time: 0.05 + i * 0.07, duration: 0.14, volume: 0.06, cutoff: 3200 - i * 600 }));
+    this.tone({ type: 'sawtooth', freq: 320, to: 45, glide: 0.5, time: 0.1, duration: 0.6, volume: 0.06, cutoff: 1400, cutTo: 160 });
+  },
+  backup() {
+    for (let i = 0; i < 3; i++) this.squelch(1500 - i * 200, 0.1, 0.22);
+    for (let i = 0; i < 5; i++) this.noise({ filter: 'lowpass', cutoff: 480, time: 0.18 + i * 0.12, duration: 0.07, volume: 0.22 });
+    this.klaxon(0.1);
+  },
+  pursuit() {
+    // Under half a second of warning: two hard rising knocks.
+    for (let i = 0; i < 2; i++) this.tone({ type: 'sawtooth', freq: 330 + i * 165, to: 495 + i * 165, glide: 0.1, time: i * 0.14, attack: 0.004, duration: 0.13, volume: 0.1, cutoff: 2600 });
+    this.impact(0.6);
+  },
+  escape() {
+    const k = this.key + 24;
+    this.arp([k, k + 5, k + 7, k + 12], 0.06, { type: 'sawtooth', duration: 0.2, volume: 0.05, cutoff: 2800 });
+    this.tone({ freq: NOTE(k - 12), attack: 0.01, duration: 0.7, volume: 0.14, cutoff: 500 });
+  },
   quota_met() {
     const k = this.key + 24;
     this.arp([k, k + 7, k + 12, k + 14, k + 19], 0.07, { type: 'triangle', duration: 0.4, volume: 0.075, cutoff: 3000 });

@@ -159,14 +159,13 @@ test('detections, damage and lockdown cost points, with capped speed and detecti
   assert.equal(rankPoints(run({ durationSeconds: 5 }), even, false), 100, 'beating par earns no bonus');
 });
 
-test('par is the AI record only on the identical layout, seed and level', () => {
+test('benchmark par is the AI record on the identical layout; Tactical par belongs to people', () => {
   assert.equal(parSeconds(run(), map, false), map.record.seconds);
   const clockPar = (r) => Math.max(10, (r.durationSeconds + r.remainingSeconds) * 0.15);
   const tacticalRun = run({ tactical: true });
   const unmeasured = { ...map, tacticalRecord: undefined };
-  assert.equal(parSeconds(tacticalRun, unmeasured, true), clockPar(tacticalRun), 'a v1 record never judges a Tactical run');
-  assert.equal(parSeconds(tacticalRun, map, true), map.tacticalRecord.seconds, 'the measured Tactical record is the Tactical par');
-  assert.equal(parSeconds(tacticalRun, { ...map, tacticalRecord: { seconds: 31, detections: 1, damage: 0 } }, true), 31);
+  const human = TACTICAL_SPECS[tacticalRun.tier].par;
+  for (const m of [map, unmeasured, randomMap(tacticalRun.tier, 7)]) assert.equal(parSeconds(tacticalRun, m, true), human, 'Tactical ranks against the sector par for people');
   assert.equal(parSeconds(run({ seed: map.seed + 1 }), map, false), clockPar(run()));
   assert.equal(parSeconds(run({ tier: map.tier + 1 }), map, false), clockPar(run()));
   assert.equal(parSeconds(run({ durationSeconds: 5, remainingSeconds: 10 }), randomMap(2, 7), false), 10);
@@ -177,13 +176,14 @@ test('the AI record and personal-best key follow the layout', () => {
   assert.deepEqual(aiRecord(map, false), { ...map.record, layout: 'v1' });
   assert.deepEqual(aiRecord(map, true), { ...map.tacticalRecord, layout: 'tactical' });
   const unmeasured = { ...map, tacticalRecord: undefined };
-  assert.equal(aiRecord(unmeasured, true).layout, 'v1', 'falls back to the published record until Tactical is measured');
+  assert.equal(aiRecord(unmeasured, true), null, 'a benchmark time never stands in for a Tactical record');
   const measured = { ...map, tacticalRecord: { seconds: 31, detections: 1, damage: 0 } };
   assert.deepEqual(aiRecord(measured, true), { seconds: 31, detections: 1, damage: 0, layout: 'tactical' });
   assert.equal(aiRecord(measured, false).layout, 'v1');
   assert.equal(aiRecord(randomMap(3, 11), true), null);
   assert.equal(aiRecord(null, true), null);
-  assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:tactical`);
+  assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:heist-1`);
+  assert.notEqual(bestKey(randomMap(map.tier, map.seed), true), bestKey(map, true), 'a custom run never counts as a campaign clear');
   assert.equal(bestKey(map, false), `${map.tier}:${map.seed}:v1`);
 });
 

@@ -3,13 +3,14 @@
 // pause menu, debrief, settings, research studio and the docked Neural
 // Policy Inspector. Every menu is reachable by mouse, keyboard and touch.
 
-import { Simulation } from '../core/simulation.js';
+import { createMission } from './tactical.js';
+import { roomAnchors } from './facilities.js';
 import { TIERS, TILE_DOOR, TILE_WALL } from '../core/config.js';
 import { THEMES } from '../engine/palette.js';
 import { moveFromVector } from '../engine/input.js';
 import { WorldRenderer } from './world.js';
 import { MAPS, randomMap } from './maps.js';
-import { PLAY_SHOWCASE_ID, SHOWCASE_ID, aiRecord, bestKey, parSeconds, playHint, threatIntel } from './experience.js';
+import { campaign, missionGoal, SHOWCASE_ID, aiRecord, bestKey, parSeconds, playHint, threatIntel } from './experience.js';
 import { ALARM_NAMES } from './security.js';
 import { sprites } from './sprites.js';
 
@@ -128,8 +129,16 @@ function securityOf(session) {
   return FALLBACK;
 }
 
+// 0 collecting keys, 1 vault open, 2 escaping.
+const heistStage = (h) => (h.escapeTick !== null ? 2 : h.alarmTick !== null ? 1 : 0);
+
+const REPLAY = {
+  hack_complete: 'Key linked', vault_open: 'Alarm', escape: 'Vault secured', detected: 'Seen', damage: 'Hit', pulse: 'Pulse', drone_deployed: 'Drone launched',
+};
+
 export class ArcadeShell {
   constructor(app) {
+    this.plans = {};
     this.app = app;
     this.root = document.getElementById('interface');
     this.panel = null;
@@ -228,6 +237,8 @@ export class ArcadeShell {
     if (this.panel?.type === 'map') this.paintFullMap();
     this.syncLayout();
     this.cue = null;
+    this.mapSim = null;
+    this.heistStage = undefined;
     this.refreshGame();
     this.refreshControls();
     this.refreshAgent();
@@ -255,13 +266,15 @@ export class ArcadeShell {
   titleMarkup() {
     const tac = this.playTactical;
     const watchMap = MAPS.find((m) => m.id === SHOWCASE_ID);
-    const playMap = MAPS.find((m) => m.id === PLAY_SHOWCASE_ID);
+    const progress = campaign(this.app.store, MAPS);
+    const playMap = tac ? progress.next : MAPS[4];
+    const playLabel = tac && progress.cleared > 0 && progress.cleared < MAPS.length ? 'Continue' : 'Play';
     const brief = (map) => {
       const t = threatIntel(map.tier, tac);
       return `${mapTitle(map)} L${map.tier}: ${plural(t.guards, 'guard')}, ${plural(t.cameras, 'camera')}${t.drones ? `, drone at ${t.droneTrace}% trace` : ''}`;
     };
     const live = THEMES[watchMap.theme] || {};
-    return `<main class="title-view"><div class="title-scrim" aria-hidden="true"></div><div class="title-live-chip"><span class="live-dot"></span><span>LIVE · ${escape(live.code || 'SEC-06')} ${escape(mapTitle(watchMap).toUpperCase())}</span></div><section class="title-hero" aria-labelledby="title-heading"><div class="logo">${BRAND}<div><h1 id="title-heading" class="logo-word">GHOSTLINE</h1><span class="logo-tag">Procedural stealth RL benchmark</span></div></div><p class="title-line">Stealth infiltration, played by a <span>recurrent neural network</span>.</p><p class="title-copy">Steal the data quota and reach extraction unseen. One deterministic 60 Hz simulation gives human and policy identical rules and player-equivalent observations. Watch the 1.45M-parameter GRU-384 run locally in your browser, inspect its live internals, or race its ghost.</p><nav class="title-menu" aria-label="Main menu" data-wrap>${menuItem('watch', 'Watch AI', `The policy infiltrates ${escape(mapTitle(watchMap))}`, 'play', 'primary')}${menuItem('play', 'Play', `Take on ${escape(mapTitle(playMap))} yourself`, 'hand')}${menuItem('sectors', 'Sectors', `${MAPS.length} facilities and a seed generator`, 'grid')}${menuItem('settings', 'Settings', 'Sound, motion and display', 'gear')}${menuItem('research', 'Research', 'Architecture and held-out evaluation', 'research')}</nav><p class="title-hint"><span class="hint-mode">${tac ? 'Tactical' : 'v1 Benchmark'}</span> Watch AI · ${escape(brief(watchMap))}. Play · ${escape(brief(playMap))}.</p></section><footer class="title-footer"><dl class="title-facts"><div><dt>FP32 parameters</dt><dd>1.45M</dd></div><div><dt>3,000 held-out</dt><dd>89.6–100%</dd></div><div><dt>ONNX parity</dt><dd>6,256 / 6,256</dd></div><div><dt>Zero cloud API</dt><dd>Local worker</dd></div></dl><div class="footer-links"><a class="btn btn-link" href="${REPO}" target="_blank" rel="noopener">${icon('link')}<span>Source &amp; Evidence</span></a><a class="btn btn-link" href="LICENSE.txt" target="_blank" rel="noopener"><span>MIT License</span></a><span class="author-credit">A. Aswanth Raj</span></div></footer></main>`;
+    return `<main class="title-view"><div class="title-scrim" aria-hidden="true"></div><div class="title-live-chip"><span class="live-dot"></span><span>LIVE · ${escape(live.code || 'SEC-06')} ${escape(mapTitle(watchMap).toUpperCase())}</span></div><section class="title-hero" aria-labelledby="title-heading"><div class="logo">${BRAND}<div><h1 id="title-heading" class="logo-word">GHOSTLINE</h1><span class="logo-tag">Procedural stealth RL benchmark</span></div></div><p class="title-line">Plan the heist. <span>Survive the escape.</span></p><p class="title-copy">${tac ? 'Steal the access keys in any order. The last key opens the vault and sounds the alarm. Take the data and get out.' : 'Steal the data quota and reach extraction in the published benchmark.'} Watch the neural policy try the same mission, inspect its decisions or race its ghost.</p><nav class="title-menu" aria-label="Main menu" data-wrap>${menuItem('watch', 'Watch AI', `The policy infiltrates ${escape(mapTitle(watchMap))}`, 'play', 'primary')}${menuItem('play', playLabel, `${escape(mapTitle(playMap))}${tac ? ` · ${progress.cleared}/6 cleared` : ''}`, 'hand')}${menuItem('sectors', 'Sectors', `${MAPS.length} facilities and a seed generator`, 'grid')}${menuItem('settings', 'Settings', 'Sound, motion and display', 'gear')}${menuItem('research', 'Research', 'Architecture and held-out evaluation', 'research')}</nav><p class="title-hint"><span class="hint-mode">${tac ? 'Tactical' : 'v1 Benchmark'}</span> Watch AI · ${escape(brief(watchMap))}. Play · ${escape(brief(playMap))}.</p></section><footer class="title-footer"><dl class="title-facts"><div><dt>FP32 parameters</dt><dd>1.45M</dd></div><div><dt>3,000 held-out</dt><dd>89.6–100%</dd></div><div><dt>ONNX parity</dt><dd>6,256 / 6,256</dd></div><div><dt>Zero cloud API</dt><dd>Local worker</dd></div></dl><div class="footer-links"><a class="btn btn-link" href="${REPO}" target="_blank" rel="noopener">${icon('link')}<span>Source &amp; Evidence</span></a><a class="btn btn-link" href="LICENSE.txt" target="_blank" rel="noopener"><span>MIT License</span></a><span class="author-credit">A. Aswanth Raj</span></div></footer></main>`;
   }
 
   // ----------------------------------------------------------------- game HUD
@@ -278,7 +291,7 @@ export class ArcadeShell {
     const middleGroup = watching
       ? `${btn('toggle-vision', 'LiDAR', 'radar', `btn-dock ${s.vision ? 'active' : ''}`, 'id="btn-lidar" data-kbd="V"')}${btn('toggle-sight', 'Sight', 'eye', `btn-dock dock-hide-sm ${s.agentSightOnly ? 'active' : ''}`, 'id="btn-sight" data-kbd="O"')}${btn('toggle-map', 'Map', 'map', 'btn-dock', 'data-kbd="Tab"')}`
       : `${btn('toggle-map', 'Map', 'map', 'btn-dock', 'data-kbd="Tab"')}${btn('toggle-ghost', 'Ghost', 'ghost', `btn-dock dock-hide-sm ${s.ghost ? 'active' : ''}`, 'id="btn-ghost" data-kbd="G"')}`;
-    return `<main class="mission-view" aria-label="Active mission" data-watch="${watching}"><header class="hud-top"><section class="hud-card hud-objective" id="hud-objective" aria-label="Objective"><div class="hud-kicker"><span class="hud-code">${escape(theme.code || 'SEC')}</span><span class="sector-name">${escape(mapTitle(scene.map))} · L${scene.map.tier}</span><span class="mode-tag" id="mode-tag"></span><span class="seg-pips integrity mini" aria-hidden="true">${pips(Math.max(3, sim.integrity), sim.integrity)}</span></div><div class="obj-line"><span class="obj-label" id="obj-label">Steal data</span><strong class="obj-count" id="quota-count">0/0</strong></div><div class="term-pips" id="term-pips" aria-hidden="true">${level.terminals.map(() => '<i></i>').join('')}</div></section><section class="hud-card hud-alarm" id="hud-alarm" data-phase="0" aria-label="Alarm status"><div class="alarm-row"><span class="alarm-dot"></span><strong class="alarm-phase" id="alarm-phase">CALM</strong><span class="alarm-pursuit" id="alarm-pursuit"></span><span class="alarm-trace"><small>TRACE</small><b id="trace">0%</b></span></div><div class="trace-bar"><i id="trace-fill"></i>${drone ? `<b class="trace-mark" style="left:${drone}%" title="Response drone at ${drone}% trace"></b>` : ''}</div></section><section class="hud-card hud-clock"><div class="clock-box" id="clock-box"><small>TIME</small><strong id="clock">0:00</strong></div><div class="hud-sys">${btn('sound', s.sound ? 'Mute' : 'Unmute', s.sound ? 'sound' : 'mute', 'btn-icon', 'id="sound-button"')}${btn('pause', 'Pause', 'pause', 'btn-icon')}${btn('fullscreen', 'Fullscreen', 'expand', 'btn-icon fullscreen-button')}</div></section></header><div class="phase-banner" id="phase-banner" aria-hidden="true"><span id="phase-banner-text"></span></div><div class="hud-feed"><aside class="play-hint" id="play-hint" hidden><span id="hint-text"></span>${btn('dismiss-hints', 'Hide', 'close', 'btn-xs')}</aside><p class="radio" id="radio" data-tone="data"><span class="radio-tag">${watching ? 'FEED' : 'HQ'}</span><span id="cue"></span></p></div><div class="hud-bottom"><button type="button" class="minimap-card" data-action="toggle-map" aria-label="Open full facility blueprint map"><span class="minimap-head"><span>FACILITY</span><kbd class="map-kbd">TAB</kbd><span id="elapsed-clock">T+0.0s</span></span><canvas id="facility-map" width="448" height="264" aria-hidden="true"></canvas><span class="minimap-legend"><span><i class="lg-term"></i>Data</span><span><i class="lg-exit"></i>Exit</span><span><i class="lg-guard"></i>Guard</span><span><i class="lg-you"></i>${watching ? 'Runner' : 'You'}</span></span></button><div class="hud-stack"><div class="ai-live-strip" id="ai-live-strip" ${watching ? '' : 'hidden'}><span class="ai-phase" id="ai-phase">ACQUIRE</span><span id="ai-action-chip" class="mono-label">SYNCING POLICY…</span><span class="ai-sep">·</span><span id="ai-val-chip" class="mono-dim">V(s) —</span><span class="ai-sep">·</span><span id="ai-threat-chip" class="mono-dim">CLEAR</span></div><div class="hud-card hud-abilities" id="hud-abilities"><div class="vital"><small>INTEGRITY</small><span class="seg-pips integrity" id="integrity-pips">${pips(Math.max(3, sim.integrity), sim.integrity)}</span></div><div class="ability" id="ab-dash">${icon('dash')}<span class="ab-body"><small>DASH<kbd class="k">Shift</kbd></small><span class="meter"><i id="dash-fill"></i></span></span></div><div class="ability" id="ab-pulse">${icon('pulse')}<span class="ab-body"><small>PULSE<kbd class="k">Space</kbd></small><span class="charges" id="pulse-pips">${pips(charges, sim.pulseCharges)}${charges ? '' : '<em>None</em>'}</span></span></div></div><nav class="dock-pill" aria-label="Mission controls"><div class="dock-group">${btn('prev', 'Previous', 'back', 'btn-icon-sm dock-hide-sm', 'aria-label="Previous sector"')}${btn('sectors', 'Sectors', 'grid', 'btn-dock')}${btn('next', 'Next', 'next', 'btn-icon-sm dock-hide-sm', 'aria-label="Next sector"')}</div><span class="dock-sep dock-hide-sm"></span><div class="dock-group">${middleGroup}</div><span class="dock-sep dock-hide-sm"></span><div class="dock-group">${watching ? btn('speed', `${session.speed}×`, null, 'btn-dock mono-btn dock-hide-sm', 'id="speed-button" aria-label="Playback speed"') : btn('restart', 'Restart', 'restart', 'btn-dock dock-hide-sm', 'data-kbd="R"')}${btn('inspect', 'Inspector', 'cpu', `btn-dock ${this.inspection ? 'active' : ''}`, `id="btn-inspector" aria-expanded="${this.inspection}" aria-controls="ai-inspection" data-kbd="I"`)}${btn('take', watching ? 'Take Control' : 'Let AI Play', watching ? 'hand' : 'cpu', 'btn-dock-primary', 'id="take-button" data-kbd="T"')}</div></nav></div></div><div class="touch-controls" aria-label="Touch controls"><div class="movement-stick" data-touch="stick" role="group" aria-label="Movement stick"><span class="stick-ring"></span><span class="stick-knob"></span></div><div class="touch-actions"><button type="button" class="touch-action" data-touch="dash" aria-label="Hold to dash">${icon('dash')}<span>Dash</span><span class="touch-meter"><i id="touch-dash"></i></span></button><button type="button" class="touch-action pulse-btn" data-touch="pulse" aria-label="Use disruption pulse">${icon('pulse')}<span>Pulse</span><small id="pulse-charge">0</small></button></div></div></main>`;
+    return `<main class="mission-view" aria-label="Active mission" data-watch="${watching}"><header class="hud-top"><section class="hud-card hud-objective" id="hud-objective" aria-label="Objective"><div class="hud-kicker"><span class="hud-code">${escape(theme.code || 'SEC')}</span><span class="sector-name">${escape(mapTitle(scene.map))} · L${scene.map.tier}</span><span class="mode-tag" id="mode-tag"></span><span class="seg-pips integrity mini" aria-hidden="true">${pips(Math.max(3, sim.integrity), sim.integrity)}</span></div><div class="obj-line"><span class="obj-label" id="obj-label">Steal data</span><strong class="obj-count" id="quota-count">0/0</strong></div><div class="term-pips" id="term-pips" aria-hidden="true">${level.heist ? `${'<i></i>'.repeat(level.heist.keys.length)}<i class="vault"></i>` : '<i></i>'.repeat(level.terminals.length)}</div>${level.heist ? '<div class="heist-status" id="heist-status" hidden></div>' : ''}</section><section class="hud-card hud-alarm" id="hud-alarm" data-phase="0" aria-label="Alarm status"><div class="alarm-row"><span class="alarm-dot"></span><strong class="alarm-phase" id="alarm-phase">CALM</strong><span class="alarm-pursuit" id="alarm-pursuit"></span><span class="alarm-trace"><small>TRACE</small><b id="trace">0%</b></span></div><div class="trace-bar"><i id="trace-fill"></i>${drone ? `<b class="trace-mark" style="left:${drone}%" title="Response drone at ${drone}% trace"></b>` : ''}</div></section><section class="hud-card hud-clock"><div class="clock-box" id="clock-box"><small>TIME</small><strong id="clock">0:00</strong></div><div class="hud-sys">${btn('sound', s.sound ? 'Mute' : 'Unmute', s.sound ? 'sound' : 'mute', 'btn-icon', 'id="sound-button"')}${btn('pause', 'Pause', 'pause', 'btn-icon')}${btn('fullscreen', 'Fullscreen', 'expand', 'btn-icon fullscreen-button')}</div></section></header><div class="phase-banner" id="phase-banner" aria-hidden="true"><span id="phase-banner-text"></span></div><div class="hud-feed"><aside class="play-hint" id="play-hint" hidden><span id="hint-text"></span>${btn('dismiss-hints', 'Hide', 'close', 'btn-xs')}</aside><p class="radio" id="radio" data-tone="data"><span class="radio-tag">${watching ? 'FEED' : 'HQ'}</span><span id="cue"></span></p></div><div class="hud-bottom"><button type="button" class="minimap-card" data-action="toggle-map" aria-label="Open full facility blueprint map"><span class="minimap-head"><span>FACILITY</span><kbd class="map-kbd">TAB</kbd><span id="elapsed-clock">T+0.0s</span></span><canvas id="facility-map" width="448" height="264" aria-hidden="true"></canvas><span class="minimap-legend"><span><i class="lg-term"></i>${level.heist ? 'Key' : 'Data'}</span><span><i class="lg-exit"></i>Exit</span><span><i class="lg-guard"></i>Guard</span><span><i class="lg-you"></i>${watching ? 'Runner' : 'You'}</span></span></button><div class="hud-stack"><div class="ai-live-strip" id="ai-live-strip" ${watching ? '' : 'hidden'}><span class="ai-phase" id="ai-phase">ACQUIRE</span><span id="ai-action-chip" class="mono-label">SYNCING POLICY…</span><span class="ai-sep">·</span><span id="ai-val-chip" class="mono-dim">V(s) —</span><span class="ai-sep">·</span><span id="ai-threat-chip" class="mono-dim">CLEAR</span></div><div class="hud-card hud-abilities" id="hud-abilities"><div class="vital"><small>INTEGRITY</small><span class="seg-pips integrity" id="integrity-pips">${pips(Math.max(3, sim.integrity), sim.integrity)}</span></div><div class="ability" id="ab-dash">${icon('dash')}<span class="ab-body"><small><span id="dash-label">DASH</span><kbd class="k">Shift</kbd></small><span class="meter"><i id="dash-fill"></i></span></span></div><div class="ability" id="ab-pulse">${icon('pulse')}<span class="ab-body"><small>PULSE<kbd class="k">Space</kbd></small><span class="charges" id="pulse-pips">${pips(charges, sim.pulseCharges)}${charges ? '' : '<em>None</em>'}</span></span></div></div><nav class="dock-pill" aria-label="Mission controls"><div class="dock-group">${btn('prev', 'Previous', 'back', 'btn-icon-sm dock-hide-sm', 'aria-label="Previous sector"')}${btn('sectors', 'Sectors', 'grid', 'btn-dock')}${btn('next', 'Next', 'next', 'btn-icon-sm dock-hide-sm', 'aria-label="Next sector"')}</div><span class="dock-sep dock-hide-sm"></span><div class="dock-group">${middleGroup}</div><span class="dock-sep dock-hide-sm"></span><div class="dock-group">${watching ? btn('speed', `${session.speed}×`, null, 'btn-dock mono-btn dock-hide-sm', 'id="speed-button" aria-label="Playback speed"') : btn('restart', 'Restart', 'restart', 'btn-dock dock-hide-sm', 'data-kbd="R"')}${btn('inspect', 'Inspector', 'cpu', `btn-dock ${this.inspection ? 'active' : ''}`, `id="btn-inspector" aria-expanded="${this.inspection}" aria-controls="ai-inspection" data-kbd="I"`)}${btn('take', watching ? 'Take Control' : 'Let AI Play', watching ? 'hand' : 'cpu', 'btn-dock-primary', 'id="take-button" data-kbd="T"')}</div></nav></div></div><div class="touch-controls" aria-label="Touch controls"><div class="movement-stick" data-touch="stick" role="group" aria-label="Movement stick"><span class="stick-ring"></span><span class="stick-knob"></span></div><div class="touch-actions"><button type="button" class="touch-action" data-touch="dash" aria-label="Hold to dash">${icon('dash')}<span id="touch-dash-label">Dash</span><span class="touch-meter"><i id="touch-dash"></i></span></button><button type="button" class="touch-action pulse-btn" data-touch="pulse" aria-label="Use disruption pulse">${icon('pulse')}<span>Pulse</span><small id="pulse-charge">0</small></button></div></div></main>`;
   }
 
   // ----------------------------------------------------------------- briefing
@@ -290,15 +303,19 @@ export class ArcadeShell {
     const touch = this.app.input.touchMode;
     const theme = THEMES[scene.map.theme] || {};
     const terminals = level.terminals.length;
+    const h = level.heist;
+    const objective = h
+      ? `<li>Stay in the rings to steal <b>${plural(terminals, 'key')}</b>${terminals > 1 ? ' in any order' : ''}.</li><li>The last key sounds the alarm. Download the <b>central vault</b>.</li><li>Escape to the <b>green pad</b> by ${clock(level.missionSeconds)}.</li>`
+      : `<li>Steal <b>${level.quota} data</b> from ${plural(terminals, 'terminal')}</li><li>Reach the <b>extraction</b> pad</li><li>Clock <b>${clock(level.missionSeconds)}</b> · Integrity <b>${sim.integrity}</b></li>`;
     const drones = level.responseDrones && level.droneTraceThreshold <= 100;
     const t = { guards: level.guards.length, cameras: level.cameras.length, drones, droneTrace: Math.round(level.droneTraceThreshold) };
     const controls = watching
       ? (touch ? [['Take Control', 'Play from this exact moment'], ['Inspector', 'Live network internals'], ['Map', 'Facility blueprint']]
         : [['T', 'Take control from the policy'], ['V', 'LiDAR sensor overlay'], ['I', 'Neural Policy Inspector'], ['X', 'Playback speed'], ['Esc', 'Pause']])
-      : (touch ? [['Stick', 'Move'], ['Dash', 'Hold to sprint; guards hear it'], ['Pulse', 'Blind nearby cameras'], ['Map', 'Facility blueprint']]
-        : [['WASD', 'Move (arrows work too)'], ['Shift', 'Dash; guards hear it'], ['Space', 'Pulse blinds nearby cameras'], ['Tab', 'Facility map'], ['Esc', 'Pause']]);
+      : (touch ? [['Stick', 'Move'], ['Dash', 'Hold to sprint'], ['Pulse', 'Blind nearby cameras'], ['Map', 'Facility blueprint']]
+        : [['WASD', 'Move (arrows work too)'], ['Shift', 'Dash draws guards'], ['Space', 'Pulse to break pursuit'], ['Tab', 'Facility map'], ['Esc', 'Pause']]);
     const hint = watching ? 'Policy engages in <b id="brief-count">3</b>' : touch ? 'Tap anywhere to begin' : 'Press any key to begin';
-    return `<section class="briefing" data-action="brief-go" role="dialog" aria-modal="true" aria-labelledby="brief-title" style="--accent:${theme.accent || '#78B7D8'}"><div class="brief-card"><header class="brief-head"><span class="brief-kicker">Mission briefing · ${escape(theme.code || 'SEC')}</span><h2 id="brief-title">${escape(mapTitle(scene.map))}</h2><span class="brief-level">Level ${scene.map.tier} · ${escape(TIERS[scene.map.tier].name)} · ${scene.tactical ? 'Tactical layout' : 'v1 Benchmark contract'}${scene.map.id === 'random' ? ` · Seed #${scene.map.seed}` : ''}</span></header><div class="brief-grid"><section><h3>Objective</h3><ol class="brief-steps"><li>Steal <b>${level.quota} data</b> from ${terminals === 1 ? 'the terminal' : `${terminals} terminals`}</li><li>Reach the <b>extraction</b> pad</li><li>Clock <b>${clock(level.missionSeconds)}</b> · Integrity <b>${sim.integrity}</b></li></ol></section><section><h3>Threat intel</h3><ul class="threat-list">${threatList(t)}<li>${icon('pulse')}<b>${level.pulseCharges}</b> pulse charge${level.pulseCharges === 1 ? '' : 's'}</li></ul></section><section><h3>${watching ? 'Watching' : 'Controls'}</h3>${keyRows(controls)}</section></div><footer class="brief-foot"><span class="brief-hint" id="brief-hint">${hint}</span>${btn('brief-go', watching ? 'Start now' : 'Begin mission', 'play', 'btn-primary', 'data-focus')}</footer></div></section>`;
+    return `<section class="briefing" data-action="brief-go" role="dialog" aria-modal="true" aria-labelledby="brief-title" style="--accent:${theme.accent || '#78B7D8'}"><div class="brief-card"><header class="brief-head"><span class="brief-kicker">Mission briefing · ${escape(theme.code || 'SEC')}</span><h2 id="brief-title">${escape(mapTitle(scene.map))}</h2><span class="brief-level">Level ${scene.map.tier} · ${escape(TIERS[scene.map.tier].name)} · ${scene.tactical ? 'Tactical layout' : 'v1 Benchmark contract'}${scene.map.id === 'random' ? ` · Seed #${scene.map.seed}` : ''}</span></header><div class="brief-grid"><section><h3>Objective</h3><ol class="brief-steps">${objective}</ol></section><section><h3>Threat intel</h3><ul class="threat-list">${threatList(t)}<li>${icon('pulse')}<b>${level.pulseCharges}</b> pulse charge${level.pulseCharges === 1 ? '' : 's'}</li></ul></section><section><h3>${watching ? 'Watching' : 'Controls'}</h3>${keyRows(controls)}</section></div>${h ? `<p class="heist-tip">${h.design.label ? `<b class="tone-violet">★ Starred key</b> ${h.design.detail} for 12 seconds. ` : '<b>Open the map</b> to read the patrol before you move. '}Reach the alarm unseen and backup waits six seconds.</p>` : ''}<footer class="brief-foot"><span class="brief-hint" id="brief-hint">${hint}</span>${btn('brief-go', watching ? 'Start now' : 'Begin mission', 'play', 'btn-primary', 'data-focus')}</footer></div></section>`;
   }
 
   // ----------------------------------------------------------------- ML sidebar
@@ -342,7 +359,7 @@ export class ArcadeShell {
     const sim = scene.session.sim;
     const rem = sim.level.terminals.filter((t) => !t.completed).length;
     const modeNote = `${scene.tactical ? 'Tactical layout' : 'v1 Benchmark contract'} · ${plural(sim.level.guards.length, 'guard')} · ${plural(sim.level.cameras.length, 'camera')}`;
-    return `<div class="bp-bar"><span class="mono-dim">${modeNote}</span><span class="mono-label">${sim.quotaMet ? 'QUOTA SECURED · PROCEED TO EXTRACTION' : `${sim.data}/${sim.level.quota} DATA · ${rem} NODE${rem === 1 ? '' : 'S'} LEFT`}</span></div><div class="bp-frame"><canvas id="full-blueprint" width="900" height="520" aria-label="Full facility tactical blueprint map"></canvas></div><div class="bp-legend"><span><i class="lg-you"></i>Runner</span><span><i class="lg-term"></i>Data node (+N)</span><span><i class="lg-exit"></i>Extraction</span><span><i class="lg-guard"></i>Guard &amp; patrol</span><span><i class="lg-cam"></i>Camera</span><span><i class="lg-door"></i>Doorway</span><span class="bp-tip"><kbd>Tab</kbd> or <kbd>Esc</kbd> to resume</span></div>`;
+    return `<div class="bp-bar"><span class="mono-dim">${modeNote}</span><span class="mono-label">${scene.tactical ? missionGoal(sim) : sim.quotaMet ? 'QUOTA SECURED · PROCEED TO EXTRACTION' : `${sim.data}/${sim.level.quota} DATA · ${rem} NODE${rem === 1 ? '' : 'S'} LEFT`}</span></div><div class="bp-frame"><canvas id="full-blueprint" width="1180" height="690" aria-label="Full facility tactical blueprint map"></canvas></div><div class="bp-legend"><span><i class="lg-you"></i>Runner</span><span><i class="lg-term"></i>${scene.tactical ? 'Access key' : 'Data node (+N)'}</span><span><i class="lg-exit"></i>Extraction</span><span><i class="lg-guard"></i>Guard &amp; patrol</span><span><i class="lg-cam"></i>Camera</span>${scene.tactical ? `<span>▣ Vault</span><span class="tone-green">┅ Escape route</span>${sim.level.heist.design.label ? `<span class="tone-violet">★ ${sim.level.heist.design.detail} for 12s</span>` : ''}` : '<span><i class="lg-door"></i>Doorway</span>'}<span class="bp-tip"><kbd>Tab</kbd> or <kbd>Esc</kbd> to resume</span></div>`;
   }
 
   sectorMarkup() {
@@ -357,9 +374,9 @@ export class ArcadeShell {
       const best = store.best(bestKey(map, tac));
       const line = tac ? map.tacticalBrief : map.brief;
       const pips = Array.from({ length: 6 }, (_, i) => `<i class="${i < map.tier ? 'on' : ''}"></i>`).join('');
-      return `<article class="sector-card ${current === map.id ? 'current' : ''}" style="--accent:${theme.accent || '#78B7D8'}"><div class="sector-preview-wrap"><canvas data-preview="${map.id}" width="320" height="176" aria-hidden="true"></canvas><span class="sector-code">${escape(theme.code || '')}</span><span class="level-pips" role="img" aria-label="Level ${map.tier} of 6">${pips}</span>${current === map.id ? '<span class="sector-now">Current</span>' : ''}</div><div class="sector-body"><div class="sector-title-row"><h3>${escape(mapTitle(map))}</h3><span class="tier-tag">L${map.tier} · ${escape(TIERS[map.tier].name)}</span></div><ul class="threat-list threat-row" aria-label="Security">${threatList(t)}</ul>${line ? `<p class="sector-brief">${escape(sentenceCase(line))}</p>` : ''}<dl class="sector-records"><div><dt>AI record${rec && rec.layout !== mode ? ' · v1' : ''}</dt><dd>${rec ? `${rec.seconds.toFixed(1)}<small>s</small>` : '—'}</dd></div><div><dt>Your best</dt><dd>${best ? `<b class="rank-chip" data-rank="${best.rank || 'C'}">${best.rank || '–'}</b>${best.seconds.toFixed(1)}<small>s</small>` : '<span class="unset">Not cleared</span>'}</dd></div></dl><div class="sector-actions">${btn(`watch:${map.id}`, 'Watch AI', 'play', 'btn-sm-secondary', `aria-label="Watch AI on ${escape(mapTitle(map))}"`)}${btn(`play:${map.id}`, 'Play', 'hand', 'btn-sm-primary', `aria-label="Play ${escape(mapTitle(map))}" ${current === map.id || (!current && map.tier === 1) ? 'data-focus' : ''}`)}</div></div></article>`;
+      return `<article class="sector-card ${current === map.id ? 'current' : ''}" style="--accent:${theme.accent || '#78B7D8'}"><div class="sector-preview-wrap"><canvas data-preview="${map.id}" width="${tac ? 640 : 320}" height="${tac ? 352 : 176}" aria-hidden="true"></canvas><span class="sector-code">${escape(theme.code || '')}</span><span class="level-pips" role="img" aria-label="Level ${map.tier} of 6">${pips}</span>${current === map.id ? '<span class="sector-now">Current</span>' : ''}</div><div class="sector-body"><div class="sector-title-row"><h3>${escape(mapTitle(map))}</h3><span class="tier-tag">L${map.tier} · ${escape(TIERS[map.tier].name)}</span></div><ul class="threat-list threat-row" aria-label="Security">${threatList(t)}</ul>${line ? `<p class="sector-brief">${escape(sentenceCase(line))}</p>` : ''}<dl class="sector-records"><div><dt>AI record${rec && rec.layout !== mode ? ' · v1' : ''}</dt><dd>${rec ? `${rec.seconds.toFixed(1)}<small>s</small>` : '—'}</dd></div><div><dt>Your best</dt><dd>${best ? `<b class="rank-chip" data-rank="${best.rank || 'C'}">${best.rank || '–'}</b>${best.seconds.toFixed(1)}<small>s</small>` : '<span class="unset">Not cleared</span>'}</dd></div></dl><div class="sector-actions">${btn(`watch:${map.id}`, 'Watch AI', 'play', 'btn-sm-secondary', `aria-label="Watch AI on ${escape(mapTitle(map))}"`)}${btn(`play:${map.id}`, 'Play', 'hand', 'btn-sm-primary', `aria-label="Play ${escape(mapTitle(map))}" ${current === map.id || (!current && map.tier === 1) ? 'data-focus' : ''}`)}</div></div></article>`;
     }).join('');
-    return `<div class="sector-top-row"><p class="lead">${tac ? '<strong>Tactical:</strong> readable patrols, sweeping alarm cameras and exact-quota terminals. Same layout for you and the AI.' : '<strong>v1 Benchmark:</strong> the published GhostlineEnv-v1 contract. Reproduces the recorded benchmark runs bit for bit.'}</p><div class="mode-switch" role="group" aria-label="Mission layout"><button type="button" data-action="layout-tactical" class="mode-pill ${tac ? 'active' : ''}" aria-pressed="${tac}">Tactical</button><button type="button" data-action="layout-v1" class="mode-pill ${!tac ? 'active' : ''}" aria-pressed="${!tac}">v1 Benchmark</button></div></div><div class="sector-grid">${cards}</div><section class="random-box"><div><h3>Procedural contract</h3><p>Try an unseen facility seed. The neural policy is not guaranteed to succeed on arbitrary seeds.</p></div><div class="random-controls"><label><span>Level</span><select id="random-level">${MAPS.map((m) => `<option value="${m.tier}" ${m.tier === 5 ? 'selected' : ''}>L${m.tier} · ${TIERS[m.tier].name}</option>`).join('')}</select></label><label><span>Seed (optional)</span><input id="random-seed" type="number" min="0" max="2147483647" placeholder="Random"></label><div class="random-btns">${btn('random-watch', 'Watch AI', 'play', 'btn-sm-secondary')}${btn('random-play', 'Play', 'hand', 'btn-sm-primary')}</div></div></section>`;
+    return `<div class="sector-top-row"><p class="lead">${tac ? '<strong>Tactical</strong> · Collect every key, breach the vault and escape. Choose any sector or generate a fresh layout.' : '<strong>v1 Benchmark:</strong> the published GhostlineEnv-v1 contract. Reproduces the recorded benchmark runs bit for bit.'}</p><div class="mode-switch" role="group" aria-label="Mission layout"><button type="button" data-action="layout-tactical" class="mode-pill ${tac ? 'active' : ''}" aria-pressed="${tac}">Tactical</button><button type="button" data-action="layout-v1" class="mode-pill ${!tac ? 'active' : ''}" aria-pressed="${!tac}">v1 Benchmark</button></div></div><div class="sector-grid">${cards}</div><section class="random-box"><div><h3>Procedural contract</h3><p>Try an unseen facility seed. The neural policy is not guaranteed to succeed on arbitrary seeds.</p></div><div class="random-controls"><label><span>Level</span><select id="random-level">${MAPS.map((m) => `<option value="${m.tier}" ${m.tier === 5 ? 'selected' : ''}>L${m.tier} · ${TIERS[m.tier].name}</option>`).join('')}</select></label><label><span>Seed (optional)</span><input id="random-seed" type="number" min="0" max="2147483647" placeholder="Random"></label><div class="random-btns">${btn('random-watch', 'Watch AI', 'play', 'btn-sm-secondary')}${btn('random-play', 'Play', 'hand', 'btn-sm-primary')}</div></div></section>`;
   }
 
   researchMarkup() {
@@ -383,11 +400,11 @@ export class ArcadeShell {
     const sim = scene.session.sim;
     const status = securityOf(scene.session);
     const keys = !this.app.input.touchMode;
-    return `<div class="pause-layout"><nav class="pause-menu" aria-label="Pause menu">${menuItem('resume', 'Resume', keys ? 'Esc' : '', 'play', 'primary', 'data-focus')}${menuItem('restart', 'Restart', keys ? 'R' : '', 'restart')}${menuItem('sectors', 'Sectors', '', 'grid')}${menuItem('settings', 'Settings', '', 'gear')}${menuItem('help', 'Controls', '', 'keys')}${menuItem('menu', 'Quit to title', '', 'home')}</nav><dl class="pause-status"><div><dt>Elapsed</dt><dd>${sim.elapsedSeconds.toFixed(1)}s</dd></div><div><dt>Remaining</dt><dd>${clock(sim.remainingSeconds)}</dd></div><div><dt>Data</dt><dd>${sim.data}/${sim.level.quota}</dd></div><div><dt>Integrity</dt><dd>${sim.integrity}/3</dd></div><div><dt>Alarm</dt><dd class="phase-text" data-phase="${status.phase}">${ALARM_NAMES[status.phase] || 'CALM'}</dd></div><div><dt>Run</dt><dd>${scene.session.runMode === 'agent' ? 'AI policy' : scene.session.runMode === 'hybrid' ? 'Mixed' : 'Human'}</dd></div></dl></div>`;
+    return `<div class="pause-layout"><nav class="pause-menu" aria-label="Pause menu">${menuItem('resume', 'Resume', keys ? 'Esc' : '', 'play', 'primary', 'data-focus')}${menuItem('restart', 'Restart', keys ? 'R' : '', 'restart')}${menuItem('sectors', 'Sectors', '', 'grid')}${menuItem('settings', 'Settings', '', 'gear')}${menuItem('help', 'Controls', '', 'keys')}${menuItem('menu', 'Quit to title', '', 'home')}</nav><dl class="pause-status"><div><dt>Elapsed</dt><dd>${sim.elapsedSeconds.toFixed(1)}s</dd></div><div><dt>Remaining</dt><dd>${clock(sim.remainingSeconds)}</dd></div><div><dt>${scene.tactical ? 'Objective' : 'Data'}</dt><dd>${scene.tactical ? missionGoal(sim) : `${sim.data}/${sim.level.quota}`}</dd></div><div><dt>Integrity</dt><dd>${sim.integrity}/3</dd></div><div><dt>Alarm</dt><dd class="phase-text" data-phase="${status.phase}">${ALARM_NAMES[status.phase] || 'CALM'}</dd></div><div><dt>Run</dt><dd>${scene.session.runMode === 'agent' ? 'AI policy' : scene.session.runMode === 'hybrid' ? 'Mixed' : 'Human'}</dd></div></dl></div>`;
   }
 
   helpMarkup() {
-    return `<div class="help-grid"><section><h3>Keyboard</h3>${keyRows([['WASD / Arrows', '8-direction movement'], ['Shift', 'Dash: fast burst that guards can hear'], ['Space / E', 'Disruption pulse: blinds cameras, jams radios'], ['Tab', 'Facility blueprint map'], ['T', 'Swap between you and the AI policy'], ['G', 'Race the AI ghost (Play)'], ['V / O', 'LiDAR rays and agent sight (Watch AI)'], ['I', 'Neural Policy Inspector'], ['Scroll', 'Camera zoom'], ['R', 'Restart'], ['Esc / P', 'Pause']])}</section><section><h3>Touch</h3>${keyRows([['Stick', 'Move'], ['Dash', 'Hold to sprint'], ['Pulse', 'Blind nearby cameras'], ['Map', 'Facility blueprint'], ['Take Control', 'Swap with the AI']])}<h3>Mission</h3><p class="muted-sm">Step into an amber terminal ring to download data automatically. Once the quota is secured, reach the green extraction pad before integrity or time runs out. Trace rises while you are seen; high trace escalates security.</p></section></div><div class="panel-actions">${btn('close-panel', this.game ? 'Back' : 'Done', 'back', 'btn-primary', 'data-focus')}</div>`;
+    return `<div class="help-grid"><section><h3>Keyboard</h3>${keyRows([['WASD / Arrows', '8-direction movement'], ['Shift', 'Dash: fast burst that guards can hear'], ['Space / E', 'Disruption pulse: blinds cameras, jams radios'], ['Tab', 'Facility blueprint map'], ['T', 'Swap between you and the AI policy'], ['G', 'Race the AI ghost (Play)'], ['V / O', 'LiDAR rays and agent sight (Watch AI)'], ['I', 'Neural Policy Inspector'], ['Scroll', 'Camera zoom'], ['R', 'Restart'], ['Esc / P', 'Pause']])}</section><section><h3>Touch</h3>${keyRows([['Stick', 'Move'], ['Dash', 'Hold to sprint'], ['Pulse', 'Blind nearby cameras'], ['Map', 'Facility blueprint'], ['Take Control', 'Swap with the AI']])}<h3>Mission</h3><p class="muted-sm">Enter a ring to download. Progress holds when you leave. In Tactical, steal all keys, raid the vault and escape. Avoid detection for a head start. Break sight or pulse when a guard rushes you. An empty dash needs 35% to restart.</p></section></div><div class="panel-actions">${btn('close-panel', this.game ? 'Back' : 'Done', 'back', 'btn-primary', 'data-focus')}</div>`;
   }
 
   settingsMarkup() {
@@ -407,12 +424,12 @@ export class ArcadeShell {
     const record = aiRecord(map, scene.tactical);
     const sameLayout = record && record.layout === (scene.tactical ? 'tactical' : 'v1') && map.id !== 'random' && result.seed === map.seed;
     const ghost = !agent && scene.ghost?.success ? scene.ghost : null;
-    const reference = hybrid ? null : sameLayout ? { seconds: record.seconds, detections: record.detections, label: 'AI record' } : ghost ? { seconds: ghost.durationSeconds, detections: null, label: 'live AI ghost' } : null;
+    const reference = hybrid || agent ? null : sameLayout ? { seconds: record.seconds, detections: record.detections, label: 'AI record' } : ghost ? { seconds: ghost.durationSeconds, detections: null, label: 'live AI ghost' } : null;
     const who = agent ? 'AI policy run' : hybrid ? 'Mixed human + AI run' : 'Your run';
     const nb = scene.newBest;
     const before = scene.bestBefore;
     const badge = nb && (nb.time || nb.rank) ? `<span class="new-best">${nb.first ? 'First clear' : `New best ${nb.time && nb.rank ? 'time &amp; rank' : nb.time ? 'time' : 'rank'}`}</span>` : '';
-    const sub = result.success ? 'Quota secured and runner extracted.' : result.failReason === 'contract_expired' ? 'The contract clock ran out before extraction.' : 'Runner integrity depleted before extraction.';
+    const sub = result.success ? (scene.tactical ? 'Vault data secured and runner extracted.' : 'Quota secured and runner extracted.') : result.failReason === 'contract_expired' ? 'The contract clock ran out before extraction.' : 'Runner integrity depleted before extraction.';
     const stat = (label, value, unit = '', cls = '') => `<div class="${cls}"><dt>${label}</dt><dd>${value}${unit ? `<span>${unit}</span>` : ''}</dd></div>`;
     let compare;
     if (reference && result.success) {
@@ -431,10 +448,12 @@ export class ArcadeShell {
         : 'No AI record for this layout yet. Turn on the AI ghost with G to race the policy live.';
       compare = `<p class="compare-note">${note}</p>`;
     }
+    const seconds = (n) => n == null ? '—' : n.toFixed(1) + 's';
+    const splits = scene.tactical ? `<dl class="heist-splits">${stat('Keys', result.keys + '/' + scene.session.sim.level.heist.keys.length)}${stat('Seen pre-alarm', result.beforeAlarm)}${stat('Alarm at', seconds(result.alarmSeconds))}${stat('To vault', seconds(result.vaultSeconds))}${stat('Escape', seconds(result.escapeSeconds))}</dl>` : '';
     const actions = agent
       ? `${btn('watch-next', 'Watch next sector', 'play', 'btn-primary', 'data-focus')}${btn('try-mission', 'Play this sector', 'hand', 'btn-secondary')}${btn('race-ghost', 'Race AI ghost', 'ghost', 'btn-secondary')}`
-      : `${btn('restart', 'Retry', 'restart', 'btn-primary', 'data-focus')}${btn('next-sector', 'Next sector', 'next', 'btn-secondary')}${btn('watch-current', 'Watch AI run this sector', 'play', 'btn-secondary')}`;
-    return `<div class="debrief-head"><div class="rank-medal" data-rank="${rank}" role="img" aria-label="Mission rank ${rank}"><span class="rank-letter">${rank}</span><small>Rank</small></div><div class="debrief-copy"><span class="result-meta">${who} · ${escape(mapTitle(map))} · L${result.tier} · ${scene.tactical ? 'Tactical' : 'v1'} · #${result.seed.toLocaleString()}</span><p class="debrief-sub">${sub}</p><div class="debrief-badges">${badge}${result.success ? `<span class="prev-best">Rank par ${parSeconds(result, map, scene.tactical).toFixed(1)}s</span>` : ''}${!agent && before ? `<span class="prev-best">Previous best ${before.rank || '–'} · ${before.seconds.toFixed(1)}s</span>` : ''}</div></div></div><div class="result-grid"><div><dl class="stat-cards">${stat('Time', result.durationSeconds.toFixed(1), 's')}${stat('Data', result.data, `/${result.quota}`, 'tone-amber')}${stat('Detections', result.detections)}${stat('Damage', result.damage)}${stat('Pulses', result.pulseUses)}${stat('Peak trace', Math.round(result.maxTrace), '%')}</dl>${compare}</div><figure class="route-card"><canvas id="route-map" width="420" height="256" aria-label="Mission route replay map"></canvas><figcaption><span><i class="lg-route"></i>Route</span><span><i class="lg-term"></i>Data</span><span><i class="lg-det"></i>Detected</span><span><i class="lg-pulse"></i>Pulse</span></figcaption></figure></div><div class="panel-actions">${actions}${btn('sectors', 'Sectors', 'grid', 'btn-ghost')}${btn('share', 'Share', 'link', 'btn-ghost')}</div>`;
+      : `${btn('restart', 'Retry', 'restart', 'btn-primary', 'data-focus')}${btn('next-sector', 'Next sector', 'next', 'btn-secondary')}${scene.tactical ? btn('fresh', 'Fresh layout', 'map', 'btn-secondary') : ''}${btn('watch-current', 'Watch AI here', 'play', 'btn-secondary')}`;
+    return `<div class="debrief-head"><div class="rank-medal" data-rank="${rank}" role="img" aria-label="Mission rank ${rank}"><span class="rank-letter">${rank}</span><small>Rank</small></div><div class="debrief-copy"><span class="result-meta">${who} · ${escape(mapTitle(map))} · L${result.tier} · ${scene.tactical ? 'Tactical' : 'v1'} · #${result.seed.toLocaleString()}</span><p class="debrief-sub">${sub}</p><div class="debrief-badges">${badge}${result.success ? `<span class="prev-best">Rank par ${parSeconds(result, map, scene.tactical).toFixed(1)}s</span>` : ''}${!agent && before ? `<span class="prev-best">Previous best ${before.rank || '–'} · ${before.seconds.toFixed(1)}s</span>` : ''}</div></div></div><div class="result-grid"><div><dl class="stat-cards">${stat('Time', result.durationSeconds.toFixed(1), 's')}${stat('Data', result.data, `/${result.quota}`, 'tone-amber')}${stat('Detections', result.detections)}${stat('Damage', result.damage)}${stat('Pulses', result.pulseUses)}${stat('Peak trace', Math.round(result.maxTrace), '%')}</dl>${splits}${compare}</div><figure class="route-card"><canvas id="route-map" width="640" height="352" aria-label="Mission route replay map"></canvas><figcaption><span><i class="lg-route"></i>Route</span><span><i class="lg-term"></i>${scene.tactical ? 'Key' : 'Data'}</span>${scene.tactical ? '<span><i class="lg-exit"></i>Vault</span>' : ''}<span><i class="lg-det"></i>${scene.tactical ? 'Seen' : 'Detected'}</span><span><i class="lg-pulse"></i>Pulse</span></figcaption>${scene.tactical ? `<input id="route-time" class="route-time" type="range" min="0" max="${scene.session.sim.elapsedTicks}" value="${scene.session.sim.elapsedTicks}" aria-label="Replay route"><output id="split-time"></output>` : ''}</figure></div><div class="panel-actions">${actions}${btn('sectors', 'Sectors', 'grid', 'btn-ghost')}${btn('share', 'Share', 'link', 'btn-ghost')}</div>`;
   }
 
   // ----------------------------------------------------------------- actions
@@ -487,7 +506,8 @@ export class ArcadeShell {
     const scene = this.game;
     const launch = (map, mode, tactical = this.playTactical) => app.launch(map, mode, true, { tactical });
     if (action === 'watch') launch(MAPS.find((m) => m.id === SHOWCASE_ID), 'watch');
-    else if (action === 'play') launch(MAPS.find((m) => m.id === PLAY_SHOWCASE_ID), 'play');
+    else if (action === 'play') launch(this.playTactical ? campaign(app.store, MAPS).next : MAPS[4], 'play');
+    else if (action === 'fresh' && scene) launch(randomMap(scene.map.tier), 'play', true);
     else if (action === 'brief-go') scene?.dismissBriefing();
     else if (action === 'watch-next' && scene) {
       const idx = MAPS.findIndex((m) => m.id === scene.map.id);
@@ -743,8 +763,30 @@ export class ArcadeShell {
     // Objective
     const objective = document.getElementById('hud-objective');
     objective?.classList.toggle('done', sim.quotaMet);
-    this.text('obj-label', sim.quotaMet ? 'Reach extraction' : sim.activeHack !== null ? 'Linking data…' : 'Steal data');
-    this.text('quota-count', `${sim.data}/${level.quota}`);
+    const h = level.heist;
+    const locked = h && h.alarmTick === null;
+    const linking = sim.activeHack !== null;
+    const progress = `${Math.floor(sim.activeHackProgress * 100)}%`;
+    if (!h) {
+      this.text('obj-label', sim.quotaMet ? 'Reach extraction' : linking ? 'Linking data…' : 'Steal data');
+      this.text('quota-count', `${sim.data}/${level.quota}`);
+    } else {
+      this.text('obj-label', sim.quotaMet ? 'Reach extraction' : locked ? (linking ? 'Linking key' : 'Access keys') : linking ? 'Downloading vault' : 'Vault unlocked');
+      this.text('quota-count', linking ? progress : locked ? `${sim.hacksCompleted}/${h.keys.length}` : this.walkTo(sim, sim.quotaMet ? level.extraction : h.vault.position));
+      if (this.heistStage !== undefined && this.heistStage !== heistStage(h)) this.heistBanner(h, sim);
+      this.heistStage = heistStage(h);
+    }
+    if (h) {
+      const messages = [];
+      const remaining = tick => Math.ceil((tick - sim.elapsedTicks) / 60);
+      if (h.responseTick > sim.elapsedTicks) messages.push('Backup ' + remaining(h.responseTick) + 's');
+      if (h.effectUntil > sim.elapsedTicks) messages.push(h.design.label + ' ' + remaining(h.effectUntil) + 's');
+      const line = document.getElementById('heist-status');
+      if (line) {
+        line.hidden = !messages.length;
+        this.text('heist-status', messages.join(' · '));
+      }
+    }
     const pips = document.getElementById('term-pips')?.children;
     if (pips) {
       for (let i = 0; i < pips.length && i < level.terminals.length; i++) {
@@ -784,8 +826,13 @@ export class ArcadeShell {
       integrity.classList.toggle('low', sim.integrity <= 1);
       this.data(integrity, 'level', sim.integrity);
     }
-    const dashReady = sim.dashEnergy >= 4;
-    document.getElementById('ab-dash')?.classList.toggle('low', !dashReady);
+    const dashReady = !h?.exhausted && sim.dashEnergy >= 4;
+    this.text('dash-label', h?.exhausted ? 'WINDED' : 'DASH');
+    this.text('touch-dash-label', h?.exhausted ? 'Winded' : 'Dash');
+    for (const dash of this.root.querySelectorAll('#ab-dash, [data-touch="dash"]')) {
+      dash.classList.toggle('low', !dashReady);
+      dash.classList.toggle('winded', Boolean(h?.exhausted));
+    }
     const dashPct = `${Math.round(sim.dashEnergy)}%`;
     const dashFill = document.getElementById('dash-fill');
     if (dashFill && dashFill.style.width !== dashPct) dashFill.style.width = dashPct;
@@ -818,7 +865,7 @@ export class ArcadeShell {
       if (showHint) {
         const touch = this.app.input.touchMode || window.innerWidth < 760;
         this.text('hint-text', !scene.hasMoved
-          ? (touch ? 'Use the stick to move · Enter amber rings to steal data' : 'WASD to move · Shift dash · Space pulse · Tab map')
+          ? (touch ? `Use the stick to move · ${sim.level.heist ? 'Stay in a ring to steal its key' : 'Enter amber rings to steal data'}` : 'WASD to move · Shift dash · Space pulse · Tab map')
           : playHint(sim));
       }
     }
@@ -832,7 +879,23 @@ export class ArcadeShell {
       if (watching) this.refreshAgentStrip(session, sim, phase);
     }
 
-    this.paintFacilityMap();
+    if (this.mapSim !== sim || this.mapFrame !== Math.floor(sim.elapsedTicks / 6)) {
+      this.mapFrame = Math.floor(sim.elapsedTicks / 6);
+      this.mapSim = sim;
+      this.paintFacilityMap();
+    }
+  }
+
+  // Walking distance to a goal, in metres (tiles), the way the corridors run.
+  walkTo(sim, goal) {
+    const d = sim.navigationMap([Math.floor(goal[0] / 32), Math.floor(goal[1] / 32)]);
+    return `${Math.max(0, d[Math.floor(sim.player[1] / 32) * sim.width + Math.floor(sim.player[0] / 32)])}m`;
+  }
+
+  heistBanner(h, sim) {
+    const stage = heistStage(h);
+    if (stage === 1) this.banner('VAULT OPEN — ALARM RAISED', 3, sim);
+    else if (stage === 2) this.banner('VAULT SECURED — GET OUT', 0, sim);
   }
 
   phaseChange(phase, previous, status, sim) {
@@ -844,6 +907,12 @@ export class ArcadeShell {
     else if (phase === 0 && this.peakPhase >= 2) text = 'ALL CLEAR';
     if (phase === 0) this.peakPhase = 0;
     if (!text || (text === this.lastBanner && sim.elapsedSeconds - this.lastBannerAt < 5)) return;
+    // The vault beats own the screen. A routine alert waits its turn.
+    if (this.bannerLeft > 0 && this.lastBanner.startsWith('VAULT') && phase < 3) return;
+    this.banner(text, phase, sim);
+  }
+
+  banner(text, phase, sim) {
     this.lastBanner = text;
     this.lastBannerAt = sim.elapsedSeconds;
     const banner = document.getElementById('phase-banner');
@@ -966,16 +1035,76 @@ export class ArcadeShell {
     this.touch.pulse = [...this.actionPointers.values()].includes('pulse');
   }
 
+  // Each sector is a distinct building, so its card shows the whole floor plan.
+  planCard(level, theme, landmarks = true) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 352;
+    const c = canvas.getContext('2d');
+    const { width: w, height: h, cells } = level.grid;
+    const cell = Math.min(600 / w, 316 / h);
+    const ox = (640 - w * cell) / 2, oy = (352 - h * cell) / 2 + 4;
+    c.fillStyle = theme.void;
+    c.fillRect(0, 0, 640, 352);
+    c.strokeStyle = theme.accent;
+    c.globalAlpha = 0.9;
+    c.lineWidth = 1.6;
+    c.shadowColor = theme.accent;
+    c.beginPath();
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i] === TILE_WALL) continue;
+      const x = ox + (i % w) * cell, y = oy + Math.floor(i / w) * cell;
+      const role = level.rooms[level.roomOf[i]]?.role || 'corridor';
+      c.fillStyle = role === 'vault' ? '#5A4420' : role === 'extraction' ? '#245540' : theme.floor[role];
+      c.fillRect(x, y, Math.ceil(cell), Math.ceil(cell));
+      if (cells[i - 1] === TILE_WALL) { c.moveTo(x, y); c.lineTo(x, y + cell); }
+      if (cells[i + 1] === TILE_WALL) { c.moveTo(x + cell, y); c.lineTo(x + cell, y + cell); }
+      if (cells[i - w] === TILE_WALL) { c.moveTo(x, y); c.lineTo(x + cell, y); }
+      if (cells[i + w] === TILE_WALL) { c.moveTo(x, y + cell); c.lineTo(x + cell, y + cell); }
+    }
+    c.shadowBlur = 10;
+    c.stroke();
+    c.shadowBlur = 0;
+    c.globalAlpha = 1;
+    c.fillStyle = 'rgba(190,210,235,0.3)';
+    for (const p of level.props) c.fillRect(ox + p.tileX * cell, oy + p.tileY * cell, p.width * cell, p.height * cell);
+    canvas.view = [ox, oy, cell];
+    if (!landmarks) return canvas;
+    const mark = (position, r, color) => {
+      const x = ox + (position[0] / 32) * cell, y = oy + (position[1] / 32) * cell;
+      c.fillStyle = c.shadowColor = color;
+      c.shadowBlur = 12;
+      c.beginPath();
+      c.moveTo(x, y - r);
+      c.lineTo(x + r, y);
+      c.lineTo(x, y + r);
+      c.lineTo(x - r, y);
+      c.fill();
+      c.shadowBlur = 0;
+    };
+    for (const key of level.heist.keys) mark(key.position, 8, key.system ? '#B9A8F5' : '#F2C05A');
+    mark(level.heist.vault.position, 13, '#FFE3A0');
+    mark(level.extraction, 8, '#5FDB9B');
+    return canvas;
+  }
+
   paintPreviews() {
     this.root.querySelectorAll('[data-preview]').forEach((canvas) => {
       const map = MAPS.find((m) => m.id === canvas.dataset.preview);
-      let preview = this.previews.get(map.id);
+      const key = map.id + this.playTactical;
+      let preview = this.previews.get(key);
       if (!preview) {
         preview = document.createElement('canvas');
         preview.width = 320;
         preview.height = 176;
-        const sim = new Simulation(map.seed, map.tier);
+        const sim = createMission(map.seed, map.tier, this.playTactical);
         sim.explored.fill(1);
+        if (this.playTactical) {
+          preview = this.planCard(sim.level, THEMES[map.theme]);
+          this.previews.set(key, preview);
+          canvas.getContext('2d').drawImage(preview, 0, 0);
+          return;
+        }
         const world = new WorldRenderer();
         world.reducedMotion = true;
         world.userZoom = 1.05;
@@ -987,9 +1116,10 @@ export class ArcadeShell {
         ];
         world.update(0, 320, 176, { focus });
         world.draw(preview.getContext('2d'), 320, 176, { titleMode: true });
-        this.previews.set(map.id, preview);
+        world.layer.dispose();
+        this.previews.set(key, preview);
       }
-      canvas.getContext('2d').drawImage(preview, 0, 0);
+      canvas.getContext('2d').drawImage(preview, 0, 0, canvas.width, canvas.height);
     });
   }
 
@@ -999,14 +1129,30 @@ export class ArcadeShell {
     const ctx = canvas.getContext('2d');
     const session = this.game.session;
     const sim = session.sim;
-    const cell = Math.min((canvas.width - 24) / sim.width, (canvas.height - 24) / sim.height);
-    const ox = (canvas.width - sim.width * cell) * 0.5;
-    const oy = (canvas.height - sim.height * cell) * 0.5;
+    const replay = document.getElementById('route-time');
+    const tick = replay ? Number(replay.value) : sim.elapsedTicks;
+    if (replay) {
+      replay.oninput = () => this.paintRoute();
+      const h = sim.level.heist;
+      const phase = h.escapeTick != null && tick >= h.escapeTick ? 'Escape' : h.alarmTick != null && tick >= h.alarmTick ? 'Vault' : 'Entry';
+      const marker = session.markers.findLast(m => m.tick <= tick);
+      const last = marker && REPLAY[marker.kind];
+      this.text('split-time', `${(tick / 60).toFixed(1)}s · ${phase}${last ? ` · ${last} at ${(marker.tick / 60).toFixed(1)}s` : ''}`);
+      if (this.routeBase?.level !== sim.level) this.routeBase = Object.assign(this.planCard(sim.level, THEMES[this.game.map.theme], false), { level: sim.level });
+    }
+    let cell = Math.min((canvas.width - 24) / sim.width, (canvas.height - 24) / sim.height);
+    let ox = (canvas.width - sim.width * cell) * 0.5;
+    let oy = (canvas.height - sim.height * cell) * 0.5;
     ctx.fillStyle = '#0A0D12';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (let y = 0; y < sim.height; y++) {
+    if (replay) {
+      [ox, oy, cell] = this.routeBase.view;
+      ctx.globalAlpha = 0.75;
+      ctx.drawImage(this.routeBase, 0, 0);
+      ctx.globalAlpha = 1;
+    } else for (let y = 0; y < sim.height; y++) {
       for (let x = 0; x < sim.width; x++) {
-        ctx.fillStyle = sim.level.grid.cells[y * sim.width + x] === 1 ? '#293140' : '#141922';
+        ctx.fillStyle = sim.level.grid.cells[y * sim.width + x] === 1 || sim.blocked[y * sim.width + x] ? '#10151D' : '#28394B';
         ctx.fillRect(ox + x * cell, oy + y * cell, Math.ceil(cell), Math.ceil(cell));
       }
     }
@@ -1015,24 +1161,29 @@ export class ArcadeShell {
     ctx.strokeStyle = '#52C78C';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+    ctx.arc(ex, ey, 8, 0, Math.PI * 2);
     ctx.stroke();
     ctx.strokeStyle = '#78B7D8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    session.path.forEach((p, i) => {
+    const end = tick === sim.elapsedTicks ? session.path.length - 1 : Math.floor(tick / 10);
+    session.path.slice(0, end + 1).forEach((p, i) => {
       const [x, y] = pt(p);
       if (i) ctx.lineTo(x, y);
       else ctx.moveTo(x, y);
     });
     ctx.stroke();
+    const [rx, ry] = pt(session.path[end]);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(rx - 4, ry - 4, 8, 8);
     for (const marker of session.markers) {
+      if (marker.tick > tick) continue;
       const [x, y] = pt([marker.x, marker.y]);
-      ctx.fillStyle = marker.kind === 'hack_complete' ? '#DFAA48' : marker.kind === 'pulse' ? '#9D8CE0' : '#D94A5B';
+      ctx.fillStyle = marker.kind === 'escape' ? '#52C78C' : marker.kind === 'damage' ? '#fff' : marker.kind === 'hack_complete' ? '#DFAA48' : marker.kind === 'pulse' ? '#9D8CE0' : '#D94A5B';
       ctx.beginPath();
-      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.arc(x, y, marker.kind === 'escape' ? 6.5 : 4.6, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -1045,6 +1196,72 @@ export class ArcadeShell {
   paintFullMap() {
     const canvas = document.getElementById('full-blueprint');
     if (canvas) this.renderBlueprint(canvas, true);
+  }
+
+  // The building itself barely changes, so a heist plan is painted once and
+  // repainted only when the runner reveals more of it.
+  drawPlan(ctx, sim, full, roleFill, ox, oy, cell) {
+    const { level, width: w, height: h, explored, blocked } = sim;
+    const { cells } = level.grid;
+    const id = full ? 'full' : 'mini';
+    let plan = this.plans[id];
+    if (!plan || plan.level !== level || plan.reveal !== sim.lastRevealTile || plan.canvas.width !== ctx.canvas.width) {
+      const canvas = plan?.canvas || document.createElement('canvas');
+      canvas.width = ctx.canvas.width;
+      canvas.height = ctx.canvas.height;
+      const c = canvas.getContext('2d');
+      const size = Math.ceil(cell);
+      c.strokeStyle = '#6F8CAE';
+      c.lineWidth = full ? 1.2 : 1;
+      c.beginPath();
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (cells[i] === TILE_WALL) continue;
+        const px = ox + x * cell, py = oy + y * cell;
+        c.fillStyle = roleFill[level.rooms[level.roomOf[i]]?.role] || '#243042';
+        c.fillRect(px, py, size, size);
+        if (blocked[i]) {
+          c.fillStyle = '#5B6B82';
+          c.fillRect(px, py, size, size);
+        }
+        if (!explored[i]) {
+          c.fillStyle = 'rgba(8,12,18,0.34)';
+          c.fillRect(px, py, size, size);
+        }
+        if (cells[i - 1] === TILE_WALL) { c.moveTo(px, py); c.lineTo(px, py + cell); }
+        if (cells[i + 1] === TILE_WALL) { c.moveTo(px + cell, py); c.lineTo(px + cell, py + cell); }
+        if (cells[i - w] === TILE_WALL) { c.moveTo(px, py); c.lineTo(px + cell, py); }
+        if (cells[i + w] === TILE_WALL) { c.moveTo(px, py + cell); c.lineTo(px + cell, py + cell); }
+      }
+      c.stroke();
+      if (full) {
+        c.font = '600 11px "JetBrains Mono", ui-monospace, monospace';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        for (const a of roomAnchors(level)) {
+          // The vault and the exit already carry their own markers.
+          const drop = a.role === 'vault' || a.role === 'extraction' ? 24 : 0;
+          c.strokeStyle = 'rgba(10,15,22,0.85)';
+          c.lineWidth = 3;
+          c.strokeText(a.name.toUpperCase(), ox + a.x * cell, oy + a.y * cell + drop);
+          c.fillStyle = a.role === 'extraction' ? '#6FD8A2' : a.role === 'vault' ? '#F0C978' : '#C6D4E6';
+          c.fillText(a.name.toUpperCase(), ox + a.x * cell, oy + a.y * cell + drop);
+        }
+      }
+      plan = this.plans[id] = { level, reveal: sim.lastRevealTile, canvas };
+    }
+    ctx.drawImage(plan.canvas, 0, 0);
+    if (!full && !sim.quotaMet) return;
+    // Every way out, drawn the way the facility check walked it.
+    level.heist.routes.forEach((route, k) => {
+      ctx.strokeStyle = `rgba(82,199,140,${(sim.quotaMet ? 0.85 : 0.4) - k * 0.1})`;
+      ctx.lineWidth = full ? 2 : 1.4;
+      ctx.setLineDash(k ? [3, 5] : [8, 5]);
+      ctx.beginPath();
+      for (const i of route) ctx.lineTo(ox + (i % w + 0.5) * cell, oy + (Math.floor(i / w) + 0.5) * cell);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
   }
 
   // Shared architectural facility map for the HUD minimap and the full
@@ -1077,12 +1294,14 @@ export class ArcadeShell {
       security: '#362A34', vault: '#363022', utility: '#282E38', corridor: '#1F2735', extraction: '#1C3B31',
     };
 
-    for (const room of sim.level.rooms) {
+    const h = sim.level.heist;
+    if (h) this.drawPlan(ctx, sim, full, roleFill, ox, oy, cell);
+    else for (const room of sim.level.rooms) {
       ctx.fillStyle = roleFill[room.role] || '#232C3B';
       ctx.fillRect(ox + (room.x + 1) * cell, oy + (room.y + 1) * cell, (room.width - 2) * cell, (room.height - 2) * cell);
     }
 
-    for (let y = 0; y < sim.height; y++) {
+    for (let y = 0; y < sim.height && !h; y++) {
       for (let x = 0; x < sim.width; x++) {
         const i = y * sim.width + x;
         const t = sim.level.grid.cells[i];
@@ -1107,7 +1326,7 @@ export class ArcadeShell {
       }
     }
 
-    if (full) {
+    if (full && !h) {
       ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1184,7 +1403,26 @@ export class ArcadeShell {
       ctx.stroke();
     }
 
-    for (const term of sim.level.terminals) {
+    if (h && !h.vault.completed) {
+      const [x, y] = toPx(h.vault.position);
+      const r = full ? 10 : 6;
+      ctx.fillStyle = '#101B28';
+      ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+      ctx.strokeStyle = h.alarmTick == null ? '#ADBBCB' : '#F6C958';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - r, y - r, 2 * r, 2 * r);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold ' + (full ? 13 : 9) + 'px monospace';
+      ctx.fillText(h.alarmTick == null ? String(h.keys.length - sim.hacksCompleted) : 'V', x, y);
+    }
+    for (const d of sim.drones) {
+      const [x, y] = toPx(d.position);
+      ctx.strokeStyle = d.disabledFor ? '#A894F1' : '#FF6379';
+      ctx.strokeRect(x - 4, y - 4, 8, 8);
+    }
+    for (const term of h ? h.keys : sim.level.terminals) {
       if (!term.completed && sim.quotaMet) continue;
       const [tx, ty] = toPx(term.position);
       if (term.completed) {
@@ -1193,7 +1431,7 @@ export class ArcadeShell {
         ctx.arc(tx, ty, full ? 4.5 : 2.8, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = '#E6B24C';
+        ctx.fillStyle = term.system ? '#A894F1' : '#E6B24C';
         ctx.strokeStyle = '#FFF0C2';
         ctx.lineWidth = full ? 1.8 : 1.1;
         const s = full ? 6.5 : 4.2;
@@ -1209,7 +1447,7 @@ export class ArcadeShell {
           ctx.font = '700 10px "JetBrains Mono", ui-monospace, monospace';
           ctx.fillStyle = '#FFE8A6';
           ctx.textAlign = 'left';
-          ctx.fillText(`+${term.value}`, tx + 9, ty + 1);
+          ctx.fillText(h ? (term.system ? '★' : 'K' + (term.terminalId + 1)) : `+${term.value}`, tx + 9, ty + 1);
         }
       }
     }
@@ -1281,6 +1519,7 @@ export class ArcadeShell {
     const url = new URL(location.href.startsWith('http') ? location.href : SITE);
     url.hash = '';
     url.search = map.id === 'random' ? `?level=${map.tier}&seed=${map.seed}&mode=play` : `?map=${map.id}&mode=play`;
+    url.searchParams.set('layout', this.game.tactical ? 'heist-1' : 'v1');
     const link = url.toString();
     try {
       if (navigator.share) { await navigator.share({ title: 'Ghostline', text: `Try ${mapTitle(map)} (Level ${map.tier}) against the neural policy.`, url: link }); return; }

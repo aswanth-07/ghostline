@@ -61,15 +61,16 @@ export class App {
 
     const map = mapById(this.query.get('map'));
     const mode = this.query.get('mode');
+    const options = { tactical: this.query.get('layout') !== 'v1' };
     this.go('title');
     this.embed.markReady(Boolean(globalThis.GHOSTLINE_RELEASE?.manifest?.parameters));
 
-    if (map && (mode === 'play' || mode === 'watch')) this.launch(map, mode, false);
-    else if (this.query.get('autoplay') === '1') this.launch(MAPS[5], 'watch', false);
+    if (map && (mode === 'play' || mode === 'watch')) this.launch(map, mode, false, options);
+    else if (this.query.get('autoplay') === '1') this.launch(MAPS[5], 'watch', false, options);
     else if (this.query.has('level') && this.query.has('seed')) {
-      const tier = Math.max(1, Math.min(6, Number(this.query.get('level')) || 1));
+      const tier = Math.max(1, Math.min(6, Math.trunc(Number(this.query.get('level'))) || 1));
       const seed = Math.max(0, Math.min(2_147_483_647, Math.trunc(Number(this.query.get('seed')) || 0)));
-      this.launch(randomMap(tier, seed), mode === 'play' ? 'play' : 'watch', false);
+      this.launch(randomMap(tier, seed), mode === 'play' ? 'play' : 'watch', false, options);
     }
     if (location.hash === '#research') this.shell.open('research');
     requestAnimationFrame((time) => this.frame(time));
@@ -94,6 +95,7 @@ export class App {
     if (gesture) this.audio.unlock();
     this.shell.clearRoute();
     const tactical = options.tactical !== undefined ? Boolean(options.tactical) : true;
+    if (tactical && map.id === 'random') map = { ...map, theme: MAPS[map.tier - 1].theme };
     this.go('game', { map, mode, tactical });
     if (mode === 'watch') this.loadPolicy();
     else this.shell.focusGame();

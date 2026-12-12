@@ -2,11 +2,8 @@
 // plus background AI Ghost Race trajectories from a Web Worker, with an
 // in-page fallback when workers are unavailable.
 
-import { POLICY_REPEAT, SIM_HZ } from '../core/config.js';
 import { PolicyNetwork } from '../core/policy.js';
-import { Simulation } from '../core/simulation.js';
-import { ObservationEncoder, createObservation } from '../core/observation.js';
-import { beforeTacticalTick, generateTacticalLevel, stepTacticalSecurity } from './tactical.js';
+import { recordTrajectory } from './ghost.js';
 
 const release = () => globalThis.GHOSTLINE_RELEASE || null;
 
@@ -243,38 +240,13 @@ export class AgentClient {
         const timer = setTimeout(() => {
           this.ghostPending.delete(id);
           reject(new Error('ghost simulation timed out'));
-        }, 25000);
+        }, 90000);
         this.ghostPending.set(id, { resolve, reject, timer });
         this.worker.postMessage({ type: 'ghost', id, seed, tier, tactical });
       });
     } else if (this.buffer && this.manifest) {
       const ghostNet = new PolicyNetwork(this.buffer, this.manifest);
-      const sim = new Simulation(seed, tier);
-      if (tactical) sim.reset(seed, tier, generateTacticalLevel(seed, tier));
-      const encoder = new ObservationEncoder(sim);
-      encoder.reset();
-      const obsBuf = createObservation();
-      const samples = [sim.player[0], sim.player[1], sim.heading[0], sim.heading[1], 0, sim.data, 0];
-      let tick = 0;
-      while (!sim.terminated && !sim.truncated && tick < 20000) {
-        const obs = encoder.observe(obsBuf);
-        const action = ghostNet.step(obs);
-        const decoded = ObservationEncoder.sanitize(sim, action);
-        for (let step = 0; step < POLICY_REPEAT && !sim.terminated && !sim.truncated; step++) {
-          if (tactical) beforeTacticalTick(sim);
-          sim.advance(decoded, 1);
-          if (tactical) stepTacticalSecurity(sim, 1 / SIM_HZ);
-          tick += 1;
-          if (tick % 3 === 0 || sim.terminated || sim.truncated) {
-            samples.push(sim.player[0], sim.player[1], sim.heading[0], sim.heading[1], decoded.dash && sim.dashEnergy > 0 ? 1 : 0, sim.data, sim.terminated || sim.truncated ? 1 : 0);
-          }
-        }
-      }
-      ghost = {
-        stride: 3, ticks: sim.elapsedTicks, durationSeconds: sim.elapsedSeconds,
-        success: sim.extracted, detections: sim.detections, damage: sim.damageTaken,
-        data: sim.data, quota: sim.level.quota, samples: new Float32Array(samples),
-      };
+      ghost = await recordTrajectory(ghostNet, seed, tier, tactical);
     } else {
       throw new Error('policy unavailable for ghost race');
     }

@@ -135,7 +135,7 @@ export class SecurityMonitor {
 
     let target = ALARM.CALM;
     if (sim.lockdown || sim.trace >= TRACE_MAX) target = ALARM.LOCKDOWN;
-    else if (pursuers || locks) target = ALARM.ALERT;
+    else if (pursuers || locks || level.heist?.alarmTick != null) target = ALARM.ALERT;
     else if (searchers || noticing) target = ALARM.CAUTION;
 
     let phase = s.phase;

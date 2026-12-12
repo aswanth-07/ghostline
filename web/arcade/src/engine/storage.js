@@ -73,8 +73,7 @@ export class Store {
     return RANK_ORDER.includes(entry.rank) && entry.rank.length === 1 ? entry : { ...entry, rank: null };
   }
 
-  // Personal bests are kept per sector and layout (`tier:seed:tactical` or
-  // `tier:seed:v1`). Older `tier:seed` entries stay readable and untouched.
+  // Layout revisions and custom heists get independent keys. Old records stay readable.
   recordRun(mapKey, result, rank) {
     this.data.runs += 1;
     const previous = this.best(mapKey);

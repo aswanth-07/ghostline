@@ -211,7 +211,90 @@ function floorTile(ctx, theme, role, tx, ty, rnd) {
   }
 }
 
-export function prerenderLevel(level, theme) {
+// Where each room's name fits on its own clear floor, lowest row first.
+function roomSigns(level) {
+  const { width: w, height: h } = level.grid;
+  const taken = new Set([level.spawn, level.extraction, level.heist.vault.position, ...level.heist.keys.map((t) => t.position)]
+    .map((p) => Math.floor(p[1] / T) * w + Math.floor(p[0] / T)));
+  for (const p of level.props) for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) taken.add((p.tileY + y) * w + p.tileX + x);
+  return level.rooms.map((r, id) => {
+    const need = Math.ceil((r.name.length * 11 + 12) / T);
+    for (let y = Math.min(h - 2, r.y + r.height - 1); y > r.y; y--) for (let x = Math.max(1, r.x), run = 0; x < Math.min(w, r.x + r.width); x++) {
+      const i = y * w + x;
+      run = level.roomOf[i] === id && !taken.has(i) ? run + 1 : 0;
+      if (run === need) return { x: (x - need + 1) * T, y: y * T, width: need * T, name: r.name.toUpperCase() };
+    }
+    return null;
+  }).filter(Boolean);
+}
+
+// Large layouts use a sliding cache of 16-tile sections. Keep the atlas
+// resolution on ordinary views and downsample the cache when zoomed out.
+function terrain(level, theme) {
+  const side = 16 * T;
+  const cache = new Map();
+  const twinkles = [];
+  const pools = level.rooms.map((r, i) => ({
+    x: (r.x + r.width / 2) * T, y: (r.y + r.height / 2) * T,
+    r: (r.width - 2) * T * 0.52, phase: hash2(i, 1, level.seed) * TAU,
+  }));
+  const signs = roomSigns(level);
+  const beacons = [...level.heist.keys, level.heist.vault].map((t, i) => ({
+    x: t.position[0], y: t.position[1] - 24, phase: i * 1.7,
+  }));
+  function dispose() {
+    for (const tile of cache.values()) tile.canvas.width = 0;
+    cache.clear();
+  }
+  function draw(ctx, view) {
+    const margin = 96;
+    const x0 = Math.max(0, Math.floor((view.x - margin) / side));
+    const y0 = Math.max(0, Math.floor((view.y - margin) / side));
+    const x1 = Math.ceil(Math.min(level.worldWidth, view.x + view.w + margin) / side);
+    const y1 = Math.ceil(Math.min(level.worldHeight, view.y + view.h + margin) / side);
+    const scale = view.w * view.h > 1800000 ? 1 : 1.5;
+    twinkles.length = 0;
+    for (let row = y0; row < y1; row++) for (let col = x0; col < x1; col++) {
+      const x = col * side, y = row * side;
+      const id = (row * 256 + col) * 2 + scale;
+      let tile = cache.get(id);
+      if (!tile) tile = prerenderLevel(level, theme, { x, y, side, scale, signs });
+      else cache.delete(id);
+      cache.set(id, tile);
+      // Two extra world pixels on all sides prevent seams at fractional zoom.
+      ctx.drawImage(tile.canvas, x - 2, y - 2, side + 4, side + 4);
+      twinkles.push(...tile.twinkles);
+    }
+    const capacity = Math.max(18, (x1 - x0) * (y1 - y0));
+    while (cache.size > capacity) {
+      const key = cache.keys().next().value;
+      cache.get(key).canvas.width = 0;
+      cache.delete(key);
+    }
+  }
+  return { width: level.worldWidth, height: level.worldHeight, twinkles, doors: [], pools, beacons,
+    atlasVersion: sprites.loadedCount, draw, dispose };
+}
+
+function drawBank(ctx, prop, x, y, w, h, accent) {
+  // Large blocking footprints are banks of equipment, never a small sprite
+  // floating over an apparently walkable rectangle.
+  ctx.fillStyle = '#111923';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#293341';
+  ctx.fillRect(x + 2, y + 2, w - 4, h - 7);
+  ctx.fillStyle = rgba(accent, 0.55);
+  ctx.fillRect(x + 3, y + 2, w - 6, 1.5);
+  const cols = Math.ceil(w / (prop.kind === 'server' ? 42 : 88));
+  const rows = Math.ceil(h / 66);
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    sprites.drawProp(ctx, prop.kind, x + i * w / cols, y + j * h / rows, w / cols, h / rows);
+  }
+}
+
+export function prerenderLevel(level, theme, region = null) {
+  if (level.heist && !region) return terrain(level, theme);
+  const terminals = level.heist ? [...level.heist.keys, level.heist.vault] : level.terminals;
   const { width: w, height: h, cells } = level.grid;
   const seed = level.seed | 0;
   const rnd = (a, b, salt) => hash2(a, b, (seed + salt * 7919) | 0);
@@ -222,8 +305,8 @@ export function prerenderLevel(level, theme) {
   const nearDoor = (tx, ty) => isDoor(tx - 1, ty) || isDoor(tx + 1, ty) || isDoor(tx, ty - 1) || isDoor(tx, ty + 1);
 
   // Room interior lookup, prop footprints, and tiles reserved for objectives
-  const roomOf = new Int16Array(w * h).fill(-1);
-  level.rooms.forEach((r, i) => {
+  const roomOf = level.roomOf || new Int16Array(w * h).fill(-1);
+  if (!level.roomOf) level.rooms.forEach((r, i) => {
     for (let y = r.y + 1; y < r.y + r.height - 1; y++) for (let x = r.x + 1; x < r.x + r.width - 1; x++) roomOf[y * w + x] = i;
   });
   const solid = new Uint8Array(w * h);
@@ -232,7 +315,7 @@ export function prerenderLevel(level, theme) {
     for (let dy = 0; dy < p.height; dy++) for (let dx = 0; dx < p.width; dx++) solid[(p.tileY + dy) * w + p.tileX + dx] = 1;
   }
   const reserve = (pos) => { solid[Math.floor(pos[1] / T) * w + Math.floor(pos[0] / T)] = 2; };
-  for (const t of level.terminals) reserve(t.position);
+  for (const t of terminals) reserve(t.position);
   reserve(level.extraction);
   if (level.spawn) reserve(level.spawn);
   const roleAt = (tx, ty) => {
@@ -242,8 +325,14 @@ export function prerenderLevel(level, theme) {
 
   const worldW = w * T;
   const worldH = h * T;
-  const [canvas, ctx] = makeCanvas(worldW * BAKE_SCALE, worldH * BAKE_SCALE);
-  ctx.scale(BAKE_SCALE, BAKE_SCALE);
+  const scale = region?.scale || BAKE_SCALE;
+  const [canvas, ctx] = makeCanvas((region ? region.side + 4 : worldW) * scale, (region ? region.side + 4 : worldH) * scale);
+  const left = region ? Math.max(0, region.x / T - 2) : 0;
+  const right = region ? Math.min(w, (region.x + region.side) / T + 2) : w;
+  const topRow = region ? Math.max(0, region.y / T - 2) : 0;
+  const bottom = region ? Math.min(h, (region.y + region.side) / T + 2) : h;
+  ctx.scale(scale, scale);
+  if (region) ctx.translate(2 - region.x, 2 - region.y);
   ctx.imageSmoothingEnabled = true;
 
   const doors = [];
@@ -252,12 +341,13 @@ export function prerenderLevel(level, theme) {
   const pools = [];
 
   // 1. Role floor materials
-  for (let ty = 0; ty < h; ty++) {
-    for (let tx = 0; tx < w; tx++) if (open(tx, ty)) floorTile(ctx, theme, roleAt(tx, ty), tx, ty, rnd);
+  for (let ty = topRow; ty < bottom; ty++) {
+    for (let tx = left; tx < right; tx++) if (open(tx, ty)) floorTile(ctx, theme, roleAt(tx, ty), tx, ty, rnd);
   }
 
   // 2. Per-room light, wayfinding, and set dressing
   level.rooms.forEach((r, index) => {
+    if (r.x + r.width < left || r.x >= right || r.y + r.height < topRow || r.y >= bottom) return;
     const tint = ROLE_TINTS[r.role] || ROLE_TINTS.corridor;
     const x0 = (r.x + 1) * T;
     const y0 = (r.y + 1) * T;
@@ -395,6 +485,7 @@ export function prerenderLevel(level, theme) {
       decal(ctx, recipe[k % recipe.length], tx * T + 6 + rnd(tx, ty, 13) * 20, ty * T + 6 + rnd(ty, tx, 14) * 20, rnd(tx + k, ty, 15) * Math.PI, rnd(k, tx, 16));
     }
 
+    if (region) return;
     // Floor stencil room code on a clear stretch of the bottom row
     const row = r.y + r.height - 2;
     for (const sx of [r.x + 1, r.x + r.width - 5]) {
@@ -412,9 +503,19 @@ export function prerenderLevel(level, theme) {
     }
   });
 
+  for (const sign of region?.signs || []) {
+    if (sign.x > (right + 1) * T || sign.x + sign.width < left * T || sign.y > bottom * T || sign.y < (topRow - 1) * T) continue;
+    ctx.font = '800 16px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(232,240,252,0.13)';
+    ctx.fillText(sign.name, sign.x + 6, sign.y + 22);
+    ctx.fillRect(sign.x + 6, sign.y + 26, ctx.measureText(sign.name).width, 1.5);
+  }
+
   // 3. Door thresholds, hazard bands on either side, and alarm beacon anchors
-  for (let ty = 0; ty < h; ty++) {
-    for (let tx = 0; tx < w; tx++) {
+  for (let ty = topRow; ty < bottom; ty++) {
+    for (let tx = left; tx < right; tx++) {
       if (!isDoor(tx, ty)) continue;
       const wx = tx * T;
       const wy = ty * T;
@@ -452,7 +553,7 @@ export function prerenderLevel(level, theme) {
 
   // 4. Data cables from each terminal back to the nearest north wall, plus a warm spill
   ctx.lineCap = 'round';
-  for (const t of level.terminals) {
+  for (const t of terminals) {
     const [x, y] = t.position;
     const tx = Math.floor(x / T);
     let top = Math.floor(y / T);
@@ -490,8 +591,8 @@ export function prerenderLevel(level, theme) {
   const shadeS = ctx.createLinearGradient(0, T, 0, T - 5);
   shadeS.addColorStop(0, 'rgba(0,0,0,0.22)');
   shadeS.addColorStop(1, 'rgba(0,0,0,0)');
-  for (let ty = 0; ty < h; ty++) {
-    for (let tx = 0; tx < w; tx++) {
+  for (let ty = topRow; ty < bottom; ty++) {
+    for (let tx = left; tx < right; tx++) {
       if (wall(tx, ty) || isDoor(tx, ty)) continue;
       ctx.save();
       ctx.translate(tx * T, ty * T);
@@ -504,8 +605,8 @@ export function prerenderLevel(level, theme) {
   }
 
   // 6. 3/4 walls: cap slab with trims, lit front face, baseboard, face dressing
-  for (let ty = 0; ty < h; ty++) {
-    for (let tx = 0; tx < w; tx++) {
+  for (let ty = topRow; ty < bottom; ty++) {
+    for (let tx = left; tx < right; tx++) {
       if (!wall(tx, ty)) continue;
       const wx = tx * T;
       const wy = ty * T;
@@ -648,13 +749,15 @@ export function prerenderLevel(level, theme) {
   // 7. Atlas props, back to front, with soft occlusion pooled under each footprint
   const sortedProps = [...level.props].sort((a, b) => (a.tileY + a.height) - (b.tileY + b.height));
   for (const prop of sortedProps) {
+    if (prop.tileX + prop.width < left || prop.tileX >= right || prop.tileY + prop.height < topRow || prop.tileY >= bottom) continue;
     const px = prop.tileX * T;
     const py = prop.tileY * T;
     const pw = prop.width * T;
     const ph = prop.height * T;
     fillPath(ctx, 'rgba(0,0,0,0.14)', () => ctx.roundRect(px - 2, py + ph * 0.35, pw + 4, ph * 0.65 + 4, 6));
     fillPath(ctx, 'rgba(0,0,0,0.30)', () => ctx.roundRect(px + 2, py + ph - 5, pw - 3, 7, 2));
-    sprites.drawProp(ctx, prop.kind, px, py, pw, ph);
+    if (region) drawBank(ctx, prop, px, py, pw, ph, theme.accent);
+    else sprites.drawProp(ctx, prop.kind, px, py, pw, ph);
     if (prop.kind === 'server' || prop.kind === 'console') {
       twinkles.push({
         x: px + Math.round(pw * 0.35),
@@ -678,5 +781,7 @@ export function prerenderLevel(level, theme) {
     beacons,
     pools,
     atlasVersion: sprites.loadedCount,
+    draw(ctx) { ctx.drawImage(canvas, 0, 0, worldW, worldH); },
+    dispose() { canvas.width = 0; },
   };
 }

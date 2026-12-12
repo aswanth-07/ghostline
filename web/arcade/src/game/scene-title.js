@@ -4,10 +4,9 @@
 // across active security rooms — immediately alive with zero weights downloaded.
 
 import { SIM_HZ } from '../core/config.js';
-import { Simulation } from '../core/simulation.js';
 import { THEMES } from '../engine/palette.js';
 import { MAPS } from './maps.js';
-import { generateTacticalLevel } from './tactical.js';
+import { createMission } from './tactical.js';
 
 const DT = 1 / SIM_HZ;
 const IDLE = { move: 0, dash: false, pulse: false };
@@ -21,8 +20,7 @@ export class TitleScene {
 
   enter() {
     const map = MAPS[5]; // Ghostline Core, the Level 6 Tactical layout
-    this.sim = new Simulation(map.seed, map.tier);
-    this.sim.reset(map.seed, map.tier, generateTacticalLevel(map.seed, map.tier));
+    this.sim = createMission(map.seed, map.tier, true);
     this.theme = THEMES[map.theme];
     // Pre-reveal the whole facility on the title diorama so sweeping cones shine cleanly
     this.sim.explored.fill(1);
@@ -32,11 +30,9 @@ export class TitleScene {
     this.app.audio.setAlarmPhase?.(0);
     this.accumulator = 0;
     this.orbit = 0;
-    // Focus near an active security junction with patrolling guards & sweeping cameras
-    const guardAnchor = this.sim.level.guards[Math.min(2, this.sim.level.guards.length - 1)]?.position;
-    const camAnchor = this.sim.level.cameras[Math.min(1, this.sim.level.cameras.length - 1)]?.position;
-    const mid = guardAnchor || camAnchor || this.sim.level.terminals[0]?.position || this.sim.player;
-    this.anchor = [mid[0], mid[1]];
+    // Circle the sealed vault, where the elite sentry walks its beat
+    const [x, y] = this.sim.level.heist.vault.position;
+    this.anchor = [x - 20, y + 70];
   }
 
   update(dt) {
@@ -44,8 +40,9 @@ export class TitleScene {
     this.accumulator = Math.min(this.accumulator + Math.min(dt, 0.05), 0.1);
     while (this.accumulator >= DT) {
       this.sim.advance(IDLE, 1);
+      this.sim.popEvents();
       if (this.sim.terminated || this.sim.truncated || this.sim.elapsedSeconds > 120) {
-        this.sim.reset(MAPS[5].seed, MAPS[5].tier, generateTacticalLevel(MAPS[5].seed, MAPS[5].tier));
+        this.sim.reset();
         this.sim.explored.fill(1);
       }
       this.accumulator -= DT;
