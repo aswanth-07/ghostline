@@ -25,6 +25,7 @@ include wiki/training.md
 include wiki/setup.md
 include wiki/assets.md
 include wiki/web-deployment.md
+include wiki/improvement-plan.md
 
 # Ship the active game tests. Keep the retired prototype out if a stale local
 # build directory still contains its source.

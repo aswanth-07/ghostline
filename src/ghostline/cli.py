@@ -13,6 +13,12 @@ def build_parser() -> argparse.ArgumentParser:
     play = subparsers.add_parser("play", help="Launch the game")
     play.add_argument("--level", "--tier", dest="tier", type=int, choices=range(1, 7), help="start at level 1–6")
     play.add_argument("--seed", type=int)
+    play.add_argument(
+        "--rules",
+        choices=("classic", "stealth"),
+        default="classic",
+        help="classic is the released benchmark game; stealth is the opt-in ruleset (fog of war, sealed exit on lockdown)",
+    )
     lab = subparsers.add_parser("lab", help="Launch Agent Lab")
     lab.add_argument("--level", "--tier", dest="tier", type=int, choices=range(1, 7), default=6, help="watch level 1–6 (default: 6)")
     lab.add_argument("--seed", type=int)
@@ -172,13 +178,11 @@ def main() -> None:
         from ghostline.app import GameApp
 
         mode = "menu" if command == "menu" else command
-        raise SystemExit(
-            GameApp(
-                initial_tier=getattr(args, "tier", None),
-                seed=getattr(args, "seed", None),
-                mode=mode,
-            ).run()
-        )
+        options = {"initial_tier": getattr(args, "tier", None), "seed": getattr(args, "seed", None), "mode": mode}
+        rules = getattr(args, "rules", "classic")
+        if rules != "classic":
+            options["rules"] = rules
+        raise SystemExit(GameApp(**options).run())
     if command == "train":
         from ghostline.training import launch_training
 

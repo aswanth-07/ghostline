@@ -76,6 +76,15 @@ ghostline lab --level 6 --seed 2000000
 
 The [setup and packaging guide](wiki/setup.md) covers recording, training, and Windows builds.
 
+### Stealth rules and fast environments (opt-in)
+
+`ghostline play --rules stealth` plays an opt-in ruleset with fog of war, guards that lose you when you break line of sight, a pulse that dazzles, cameras that dispatch guards, and a lockdown that seals the exit. Two extra Gymnasium ids ship alongside the released `GhostlineEnv-v1`, which is unchanged:
+
+- `GhostlineFast-v1`: the released environment with a vectorised observation, bit-identical and about 1.7–2.6× faster.
+- `GhostlineStealth-v0`: the stealth ruleset with a stealth reward, terminal timeouts and Procgen-style seed control. Compare bots with `python scripts/stealth_benchmark.py`.
+
+The [improvement plan](wiki/improvement-plan.md) has the measurements and the roadmap.
+
 ## How Ghostline works
 
 Ghostline is both a game and a reinforcement learning benchmark. Human input and policy actions drive the same deterministic simulation at 60 Hz. The policy acts at 10 Hz and chooses from 36 actions formed by nine movement choices, dash on or off, and pulse on or off.
@@ -136,6 +145,7 @@ Historical APIs and evidence use the field name `tier` for the level number. The
 
 - [Architecture](wiki/implementation.md): simulation boundaries and the observation contract
 - [Training and evaluation](wiki/training.md): data collection, rejected experiments, and evidence
+- [Improvement plan](wiki/improvement-plan.md): review findings, the opt-in stealth ruleset and `GhostlineStealth-v0`, and what comes next
 - [Browser deployment](wiki/web-deployment.md): the browser arcade, how its port is verified, and the classic Pygbag build
 - [Contributing](CONTRIBUTING.md): bug reports, development setup, and compatibility requirements
 - [Changelog](CHANGELOG.md): release history

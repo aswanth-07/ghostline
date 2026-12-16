@@ -99,6 +99,7 @@ class GameApp:
         initial_tier: int | None = None,
         seed: int | None = None,
         mode: Literal["menu", "play", "lab"] = "menu",
+        rules: str = "classic",
     ):
         self.progression = load_progression()
         self.settings = load_settings()
@@ -111,7 +112,13 @@ class GameApp:
         self.selection = self.selected_tier - 1 if mode == "lab" else 0
         self.running = True
         self.fullscreen = bool(self.settings["display"]["fullscreen"])
-        self.sim = GhostlineSimulation(seed=seed or 10101, tier=self.selected_tier)
+        # "classic" is the released benchmark game. "stealth" plays the opt-in
+        # ruleset from ghostline.stealth; Agent Lab always stays classic because
+        # the bundled policy was trained on the released rules.
+        if rules not in ("classic", "stealth"):
+            raise ValueError("rules must be 'classic' or 'stealth'")
+        self.rules = rules
+        self.sim = self._new_human_sim(seed or 10101, self.selected_tier)
         self.renderer = GhostlineRenderer(
             self.sim,
             visible=True,
@@ -495,8 +502,8 @@ class GameApp:
             self.sim = self.agent_env.sim
             self.agent_hidden = None
         else:
-            if not isinstance(self.sim, GhostlineSimulation):
-                self.sim = GhostlineSimulation(seed=mission_seed, tier=self.selected_tier)
+            if type(self.sim) is not self._human_sim_class():
+                self.sim = self._new_human_sim(mission_seed, self.selected_tier)
             else:
                 self.sim.reset(seed=mission_seed, tier=self.selected_tier)
             apply_human_timer_assist(
@@ -745,9 +752,23 @@ class GameApp:
             self._debrief_agent = agent
             self._record_current_run()
             self.state = "debrief"
-            if self.sim.extracted and not agent:
+            # Stealth-rule runs never write classic personal bests or unlocks.
+            if self.sim.extracted and not agent and self.rules == "classic":
                 record_success(tier=self.selected_tier, score=mission_score(self.sim))
             self.progression = load_progression()
+
+    def _human_sim_class(self) -> type[GhostlineSimulation]:
+        if self.rules == "stealth":
+            from ghostline.stealth.rules import StealthSimulation
+
+            return StealthSimulation
+        return GhostlineSimulation
+
+    def _new_human_sim(self, seed: int, tier: int) -> GhostlineSimulation:
+        sim_class = self._human_sim_class()
+        if sim_class is GhostlineSimulation:
+            return GhostlineSimulation(seed=seed, tier=tier)
+        return sim_class(seed=seed, tier=tier, rules="stealth")
 
     def _sample_telemetry(self) -> None:
         second = int(self.sim.elapsed_seconds)

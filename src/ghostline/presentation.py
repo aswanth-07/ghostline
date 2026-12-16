@@ -581,7 +581,12 @@ class GhostlineRenderer:
             "drone_deployed": ("[ROTOR] Response drone inbound", VIOLET),
             "drone_warning": ("[NETWORK] Response drone threshold near", VIOLET),
             "guard_clear": ("[SECURITY] Search cleared", GREEN),
+            # Stealth-ruleset events (ghostline.stealth.rules).
+            "camera_dispatch": ("[RADIO] Camera called a guard", AMBER),
+            "facility_alert": ("[ALARM] All guards converging", RED),
+            "lockdown_lifted": ("[NETWORK] Lockdown lifted -- relay open", GREEN),
         }
+        sealed_exit = bool(getattr(getattr(self.sim, "rules", None), "lockdown_seals_exit", False))
         for event in events:
             position = np.asarray(event.position, dtype=np.float32)
             if event.kind in ("damage", "lockdown", "failure"):
@@ -601,7 +606,8 @@ class GhostlineRenderer:
                 self.security_clear_life = 1.35
             banner = {
                 "quota_met": "QUOTA SECURED // REACH EXTRACTION",
-                "lockdown": "LOCKDOWN // KEEP MOVING",
+                "lockdown": "LOCKDOWN // EXIT SEALED -- BREAK SIGHT" if sealed_exit else "LOCKDOWN // KEEP MOVING",
+                "lockdown_lifted": "LOCKDOWN LIFTED // RELAY OPEN",
                 "extracted": "GHOSTLINE ESTABLISHED",
             }.get(event.kind)
             if banner:
@@ -620,6 +626,9 @@ class GhostlineRenderer:
                 "drone_deployed": VIOLET,
                 "drone_warning": VIOLET,
                 "guard_clear": GREEN,
+                "camera_dispatch": AMBER,
+                "facility_alert": RED,
+                "lockdown_lifted": GREEN,
             }.get(event.kind)
             if color is None:
                 continue
