@@ -18,6 +18,9 @@ and 3 are proposals.
 checkpoint, the ONNX audit and the browser parity suite are unchanged.
 `GhostlineEnv-v1` and `ghostline play` behave exactly as before.
 
+The reviews, benchmark tables and screenshots behind this plan are in
+[docs/gamev2](../docs/gamev2/README.md).
+
 ## 1. What is holding Ghostline back
 
 The game reads as stealth, but the released rules reward sprinting.
