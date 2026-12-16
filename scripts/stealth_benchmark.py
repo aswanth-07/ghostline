@@ -31,26 +31,28 @@ def _parse_levels(text: str) -> list[int]:
     return [int(item) for item in text.split(",") if item]
 
 
-def _job(args: tuple[str, str, int, int]) -> dict:
-    rules, bot_name, level, seed = args
+def _job(args: tuple[str, str, str, int, int]) -> dict:
+    layout, rules, bot_name, level, seed = args
     reward = "classic" if rules == "classic" else "stealth"
-    env = GhostlineStealthEnv(level=level, rules=rules, reward=reward)
+    env = GhostlineStealthEnv(level=level, rules=rules, reward=reward, layout=layout)
     result = run_episode(env, BOTS[bot_name](), seed=seed)
     row = asdict(result)
     row["rules"] = rules
+    row["layout"] = layout
     row["bot"] = bot_name
     return row
 
 
 def summarize(rows: list[dict]) -> list[dict]:
-    groups: dict[tuple[str, str, int], list[dict]] = {}
+    groups: dict[tuple[str, str, str, int], list[dict]] = {}
     for row in rows:
-        groups.setdefault((row["rules"], row["bot"], row["level"]), []).append(row)
+        groups.setdefault((row["layout"], row["rules"], row["bot"], row["level"]), []).append(row)
     summary = []
-    for (rules, bot, level), items in sorted(groups.items()):
+    for (layout, rules, bot, level), items in sorted(groups.items()):
         wins = [item for item in items if item["success"]]
         summary.append(
             {
+                "layout": layout,
                 "rules": rules,
                 "bot": bot,
                 "level": level,
@@ -69,14 +71,14 @@ def summarize(rows: list[dict]) -> list[dict]:
 
 def markdown(summary: list[dict]) -> str:
     lines = [
-        "| Rules | Bot | Level | Success | Median time | Timer used | Seen (s) | Lockdown | Timeouts | Return |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Map | Rules | Bot | Level | Success | Median time | Timer used | Seen (s) | Lockdown | Timeouts | Return |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for item in summary:
         time = "–" if item["median_time_s"] is None else f"{item['median_time_s']:.1f} s"
         used = "–" if item["timer_used"] is None else f"{item['timer_used']:.0%}"
         lines.append(
-            f"| {item['rules']} | {item['bot']} | {item['level']} | {item['success']:.0%} | {time} | {used} | "
+            f"| {item['layout']} | {item['rules']} | {item['bot']} | {item['level']} | {item['success']:.0%} | {time} | {used} | "
             f"{item['seen_s']:.1f} | {item['lockdown']:.0%} | {item['timeouts']:.0%} | {item['return']:.1f} |"
         )
     return "\n".join(lines)
@@ -88,11 +90,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--episodes", type=int, default=20)
     parser.add_argument("--bots", default="teacher,rush")
     parser.add_argument("--rules", default="classic,stealth")
+    parser.add_argument("--layouts", default="classic,facility", help="map layouts: classic, facility")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args(argv)
     jobs = [
-        (rules, bot, level, stealth_dev_seed(level, episode))
+        (layout, rules, bot, level, stealth_dev_seed(level, episode))
+        for layout in args.layouts.split(",")
         for rules in args.rules.split(",")
         for bot in args.bots.split(",")
         for level in _parse_levels(args.levels)

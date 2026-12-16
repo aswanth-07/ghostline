@@ -8,6 +8,7 @@
   security-blind "rush" exploit that the stealth rules are measured against.
 """
 
+from ghostline.stealth.facility import LAYOUTS, FacilityLevelGenerator
 from ghostline.stealth.rules import RULE_PRESETS, RulesSpec, StealthSimulation
 
-__all__ = ["RULE_PRESETS", "RulesSpec", "StealthSimulation"]
+__all__ = ["FacilityLevelGenerator", "LAYOUTS", "RULE_PRESETS", "RulesSpec", "StealthSimulation"]

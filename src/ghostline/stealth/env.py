@@ -92,6 +92,11 @@ class GhostlineStealthEnv(FastObservationMixin, GhostlineEnv):
         Security level 1-6 (``tier`` is accepted for symmetry with v1).
     rules:
         ``"stealth"`` (default), ``"classic"`` or a :class:`RulesSpec`.
+    layout:
+        ``"facility"`` (default) builds map v2 from
+        :mod:`ghostline.stealth.facility`: halls, wings, rooms of different
+        sizes and at least two door-disjoint routes from Level 2 up.
+        ``"classic"`` uses the released lattice generator.
     reward:
         ``"stealth"`` adds penalties for time in view, new detections, extra
         trace and lockdown; ``"classic"`` is the released reward; ``"sparse"``
@@ -116,6 +121,7 @@ class GhostlineStealthEnv(FastObservationMixin, GhostlineEnv):
         level: int | None = None,
         tier: int = 1,
         rules: RulesSpec | str | None = "stealth",
+        layout: str = "facility",
         reward: str = "stealth",
         num_levels: int = 0,
         start_level: int = TRAINING_SEED_START,
@@ -135,7 +141,8 @@ class GhostlineStealthEnv(FastObservationMixin, GhostlineEnv):
         self.timeout_is_terminal = bool(timeout_is_terminal)
         self._fixed_first_seed = seed
         super().__init__(render_mode=render_mode, seed=0 if seed is None else int(seed), tier=level)
-        self.sim = StealthSimulation(seed=self.initial_seed, tier=self.tier, rules=self.rules)
+        self.layout = layout
+        self.sim = StealthSimulation(seed=self.initial_seed, tier=self.tier, rules=self.rules, layout=layout)
         self._trace_history = [self.sim.trace]
         self._route_lower_bound = 1.0
         self._previous_potential = self._mission_potential()

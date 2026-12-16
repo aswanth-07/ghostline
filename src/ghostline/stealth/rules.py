@@ -129,8 +129,22 @@ RULE_PRESETS = ("stealth", "classic")
 class StealthSimulation(GhostlineSimulation):
     """The released simulation with the :class:`RulesSpec` changes applied."""
 
-    def __init__(self, *, seed: int = 0, tier: int = 1, rules: RulesSpec | str | None = None):
+    def __init__(
+        self,
+        *,
+        seed: int = 0,
+        tier: int = 1,
+        rules: RulesSpec | str | None = None,
+        layout: str = "classic",
+    ):
+        from ghostline.generation import LevelGenerator
+        from ghostline.stealth.facility import LAYOUTS, FacilityLevelGenerator
+
+        if layout not in LAYOUTS:
+            raise ValueError(f"layout must be one of {LAYOUTS}")
         self.rules = RulesSpec.from_name(rules)
+        self.layout = layout
+        self._layout_generator = FacilityLevelGenerator() if layout == "facility" else LevelGenerator()
         super().__init__(seed=seed, tier=tier)
 
     # ------------------------------------------------------------------ reset
@@ -144,6 +158,9 @@ class StealthSimulation(GhostlineSimulation):
         self.seen_seconds = 0.0
         self.chase_seconds = 0.0
         self.camera_dispatches = 0
+        # The frozen base class builds a classic LevelGenerator in __init__;
+        # swap in the chosen layout before every level is generated.
+        self.generator = self._layout_generator
         super().reset(seed=seed, tier=tier)
         if self.rules.time_scale != 1.0:
             self.level.mission_seconds = max(30, int(round(self.level.mission_seconds * self.rules.time_scale)))

@@ -217,7 +217,7 @@ def test_stealth_reward_charges_for_being_seen(monkeypatch: pytest.MonkeyPatch) 
 
 def test_classic_rules_and_reward_match_the_released_env_rewards() -> None:
     rng = np.random.default_rng(3)
-    stealth_env = GhostlineStealthEnv(level=3, seed=8, rules="classic", reward="classic", timeout_is_terminal=False)
+    stealth_env = GhostlineStealthEnv(level=3, seed=8, rules="classic", layout="classic", reward="classic", timeout_is_terminal=False)
     released = GhostlineEnv(seed=8, tier=3)
     observed_a, _ = stealth_env.reset(seed=8)
     observed_b, _ = released.reset(seed=8)

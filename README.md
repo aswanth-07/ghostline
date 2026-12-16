@@ -81,7 +81,9 @@ The [setup and packaging guide](wiki/setup.md) covers recording, training, and W
 `ghostline play --rules stealth` plays an opt-in ruleset with fog of war, guards that lose you when you break line of sight, a pulse that dazzles, cameras that dispatch guards, and a lockdown that seals the exit. Two extra Gymnasium ids ship alongside the released `GhostlineEnv-v1`, which is unchanged:
 
 - `GhostlineFast-v1`: the released environment with a vectorised observation, bit-identical and about 1.7–2.6× faster.
-- `GhostlineStealth-v0`: the stealth ruleset with a stealth reward, terminal timeouts and Procgen-style seed control. Compare bots with `python scripts/stealth_benchmark.py`.
+- `GhostlineStealth-v0`: the stealth ruleset with a stealth reward, terminal timeouts and Procgen-style seed control, on the facility map by default. Compare bots with `python scripts/stealth_benchmark.py`.
+
+`ghostline play --map facility` plays map v2, a facility floor plan with a spine corridor, service halls, offices, server rooms, labs, security rooms and a vault, at least two routes from Level 2 and the same security counts per level. `--rules stealth` uses it unless you add `--map classic`.
 
 The [improvement plan](wiki/improvement-plan.md) has the measurements and the roadmap.
 

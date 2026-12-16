@@ -1,7 +1,7 @@
 ---
 title: Improvement plan — fun game and strong RL environment
 updated: 2026-12-16
-status: proposal (phase 1 implemented on branch claude/ghostline-game-rl-review-xa22co)
+status: proposal (phase 1 and map v2 implemented on branch claude/ghostline-game-rl-review-xa22co)
 ---
 
 # Improvement plan: a fun stealth game and a strong RL environment
@@ -136,14 +136,74 @@ the speed-up is real, and the result confirms that the curriculum cliff
 between lesson 1 and lesson 2, not compute, is what stops from-scratch PPO.
 That makes the climbable ladder below the top RL priority.
 
-## 3. Phase 2 — next steps (recommended order)
+## 3. Map v2: the facility layout (implemented on this branch)
 
-1. **Map generator v2** (`generation_v2.py`, new env id). Door jitter and wide
-   doors, merged halls and cover clusters, spawn and exit on any far perimeter
-   pair, and a max-flow check for two or more door-disjoint routes from L2 up.
-   Put high-value terminals in guarded dead ends and one camera on a
-   chokepoint with a guaranteed bypass. This is the biggest remaining
-   fun and generalisation gap (L1–2 are still a free sprint).
+The classic generator cuts every level into the same lattice of equal boxes
+with one door in the middle of each wall, so levels read as blocks rather than
+a building. `ghostline/stealth/facility.py` adds a second layout, `facility`,
+built as a floor plan:
+
+- **Halls.** A 2-tile spine corridor runs the length of the building, with one
+  or two cross halls (1-tile service corridors from L3) and optional
+  full-height wings at either end.
+- **Rooms.** The blocks between halls are split (BSP) into rooms of 4×3 to
+  11×7 tiles, each given a purpose: office, server, lab, lounge, security,
+  utility, a vault in the most remote small room, plus spawn and extraction.
+  Spawn and exit sit in far outer rooms that never share a wall.
+- **Doors.** Doors sit at jittered positions, some are double width, rooms get
+  side doors to their neighbours, and spawn and exit get a second door from L2
+  up. A max-flow check guarantees at least two door-disjoint routes from L2.
+- **Furniture by role.** Desk rows, rack aisles in server rooms, lab benches,
+  security consoles, the vault case, lockers and plants along halls. Furniture
+  never blocks a door and never splits a room.
+- **Security.** Cameras favour halls and security, server, vault and lab rooms;
+  guards patrol from a hall into a neighbouring room and back. Terminals lean
+  towards vault, server and security rooms. The classic counts per level, the
+  v1 security checks and the grid size are kept, so the observation and action
+  spaces are unchanged.
+
+`GhostlineStealth-v0` now uses `layout="facility"` by default (pass
+`layout="classic"` for the old lattice). `ghostline play --map facility` plays
+it with classic rules, and `--rules stealth` uses it unless `--map classic` is
+given. `ghostline play` alone is unchanged. The renderer gives every room type
+its own floor (carpet, server raised floor, lab vinyl, vault plates and so on),
+draws wall faces with trim and panels, doorways with frames and lights, contact
+shadows and ceiling light pools.
+
+Layout statistics, 100 seeds per level:
+
+| Level | Classic routes ≥2 | Facility routes ≥2 | Classic distinct grids | Facility distinct grids | Facility rooms |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 7% | 3% | 22 | 100 | 11.8 |
+| 2 | 15% | 100% | 8 | 100 | 11.0 |
+| 3 | 12% | 100% | 39 | 100 | 14.9 |
+| 4 | 22% | 100% | 98 | 100 | 25.4 |
+| 5 | 24% | 100% | 99 | 100 | 31.5 |
+| 6 | 35% | 100% | 100 | 100 | 31.1 |
+
+Bots on the facility layout (30 episodes per cell, stealth dev seeds):
+
+| Level | Rush, classic | Rush, stealth | Teacher, classic | Teacher, stealth |
+|---:|---:|---:|---:|---:|
+| 1 | 100% | 100% | 100% | 100% |
+| 2 | 100% | 100% | 100% | 100% |
+| 3 | 90% | 73% | 100% | 97% |
+| 4 | 93% | 77% | 97% | 100% |
+| 5 | 93% | 83% | 97% | 100% |
+| 6 | 83% | 60% | 83% | 90% |
+
+The second routes make the map more forgiving for everyone, so the rush bot
+does better than on the classic lattice. Under stealth rules the teacher still
+beats rush by 17–30 points at L3–L6 with almost no lockdowns (0–10%), but the
+gap is smaller than on the classic map. Tuning security placement on the
+facility layout (cameras on chokepoints with a bypass, guarded dead ends for
+high-value terminals) is the next step to widen it again.
+
+## 4. Phase 2 — next steps (recommended order)
+
+1. **Map generator v2**: done (section 3). Still open: high-value terminals in
+   guarded dead ends and a camera on a chokepoint with a guaranteed bypass, to
+   widen the teacher–rush gap on the facility layout.
 2. **Explicit difficulty knobs** (`ProcgenSpec`): lattice size, extra routes,
    cover density, guard and camera counts, quota slack, time factor. Enables
    train-small / test-large splits and one-axis curricula.
@@ -165,7 +225,7 @@ That makes the climbable ladder below the top RL priority.
 7. **Simulation speed**: guard updates, movement and path features are now the
    bottleneck; caching BFS maps per level is the next 2× step.
 
-## 4. Phase 3 — bigger changes
+## 5. Phase 3 — bigger changes
 
 - New enemy archetypes: sentry (long narrow cone on a chokepoint), hound
   (follows the runner's trail), laser gate (timed), watchman (random walk).
@@ -177,7 +237,7 @@ That makes the climbable ladder below the top RL priority.
   observation, where memory and exploration matter.
 - Port the stealth rules to the browser arcade as a third mode.
 
-## 5. Decisions for the project owner
+## 6. Decisions for the project owner
 
 - **Default mode for humans.** Keep classic as `ghostline play`, or make
   stealth the default human mode and keep classic as the benchmark.

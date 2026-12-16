@@ -100,6 +100,7 @@ class GameApp:
         seed: int | None = None,
         mode: Literal["menu", "play", "lab"] = "menu",
         rules: str = "classic",
+        layout: str | None = None,
     ):
         self.progression = load_progression()
         self.settings = load_settings()
@@ -118,6 +119,13 @@ class GameApp:
         if rules not in ("classic", "stealth"):
             raise ValueError("rules must be 'classic' or 'stealth'")
         self.rules = rules
+        # Map v2 ("facility") is the default for the stealth ruleset and can be
+        # chosen for classic rules too; classic rules on the classic map stay
+        # the released game.
+        layout = layout or ("facility" if rules == "stealth" else "classic")
+        if layout not in ("classic", "facility"):
+            raise ValueError("layout must be 'classic' or 'facility'")
+        self.layout = layout
         self.sim = self._new_human_sim(seed or 10101, self.selected_tier)
         self.renderer = GhostlineRenderer(
             self.sim,
@@ -753,12 +761,12 @@ class GameApp:
             self._record_current_run()
             self.state = "debrief"
             # Stealth-rule runs never write classic personal bests or unlocks.
-            if self.sim.extracted and not agent and self.rules == "classic":
+            if self.sim.extracted and not agent and self.rules == "classic" and self.layout == "classic":
                 record_success(tier=self.selected_tier, score=mission_score(self.sim))
             self.progression = load_progression()
 
     def _human_sim_class(self) -> type[GhostlineSimulation]:
-        if self.rules == "stealth":
+        if self.rules == "stealth" or self.layout != "classic":
             from ghostline.stealth.rules import StealthSimulation
 
             return StealthSimulation
@@ -768,7 +776,7 @@ class GameApp:
         sim_class = self._human_sim_class()
         if sim_class is GhostlineSimulation:
             return GhostlineSimulation(seed=seed, tier=tier)
-        return sim_class(seed=seed, tier=tier, rules="stealth")
+        return sim_class(seed=seed, tier=tier, rules=self.rules, layout=self.layout)
 
     def _sample_telemetry(self) -> None:
         second = int(self.sim.elapsed_seconds)
