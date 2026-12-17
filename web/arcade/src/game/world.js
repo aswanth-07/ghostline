@@ -17,7 +17,7 @@
 
 import {
   CAMERA_VISION_COSINE, CAMERA_VISION_DISTANCE, GUARD_MODE, GUARD_VISION_BASE_DISTANCE,
-  GUARD_VISION_COSINE, GUARD_VISION_DISTANCE_PER_ALERT, HACK_RADIUS, LOCAL_GRID_SIZE,
+  GUARD_VISION_COSINE, GUARD_VISION_DISTANCE_PER_ALERT, GUARD_STRIKE_WINDUP_SECONDS, HACK_RADIUS, LOCAL_GRID_SIZE,
   PLAYER_PERCEPTION_DISTANCE, PULSE_DISABLE_SECONDS, PULSE_RADIUS, RAY_COUNT, TILE_SIZE, TRACE_MAX,
 } from '../core/config.js';
 import { GRADE_COLORS, UI, hexToRgb, rgba } from '../engine/palette.js';
@@ -25,6 +25,7 @@ import { makeCanvas } from '../engine/draw.js';
 import { BAKE_SCALE, prerenderLevel } from './tiles.js';
 import { buildOccluders, castVisibilityPolygon, castVisionCone, hasAnalyticLOS } from './visibility.js';
 import { facingIndex, sprites } from './sprites.js';
+import { drawPixelCel, guardCel, runnerCel } from './pixel-actors.js';
 
 const CAMERA_HALF = Math.acos(CAMERA_VISION_COSINE);
 const GUARD_HALF = Math.acos(GUARD_VISION_COSINE);
@@ -167,9 +168,9 @@ export class WorldRenderer {
     this.hitStop = 0;
     this.alarm = { phase: 0, level: 0, kick: 0 };
     this.extractGlow = 0;
-    this.guardAnim = sim.level.guards.map(() => ({ phase: 0, pop: 0, lastMode: 0, radio: 0, back: 0 }));
+    this.guardAnim = sim.level.guards.map(() => ({ stride: 0, age: 0, pop: 0, lastMode: 0, radio: 0, back: 0 }));
     this.camFx = sim.level.cameras.map(() => ({ pop: 0, offMax: PULSE_DISABLE_SECONDS, lastOff: 0, spark: 0 }));
-    this.runnerAnim = { phase: 0, facing: 2 };
+    this.runnerAnim = { stride: 0, age: 0, facing: 2 };
     this.look[0] = 0;
     this.look[1] = 0;
     this.snapCamera = true;
@@ -352,6 +353,14 @@ export class WorldRenderer {
           if (this.guardAnim[value]) this.guardAnim[value].pop = 1;
           this.ring(x, y - 20, 34, UI.red, 0.45, 0.6);
           break;
+        case 'guard_radio': {
+          // Ops events provide a position, not a stable actor index.
+          if (!this.sees(sim.player[0], sim.player[1], x, y)) break;
+          const i = sim.level.guards.findIndex((g) => g.position[0] === x && g.position[1] === y);
+          if (i >= 0) this.guardAnim[i].radio = 1.8;
+          this.ring(x, y - 34, 18, UI.runner, 0.45, 0.5, 2);
+          break;
+        }
         case 'guard_returning':
           if (this.guardAnim[value]) this.guardAnim[value].back = 1.4;
           break;
@@ -612,12 +621,14 @@ export class WorldRenderer {
     // Runner animation, after-images and dash dust
     const speed = Math.hypot(sim.velocity[0], sim.velocity[1]);
     this.runnerAnim.facing = facingIndex(Math.atan2(sim.heading[1], sim.heading[0]));
-    this.runnerAnim.phase = speed > 10 ? this.runnerAnim.phase + dt * (speed / 12) : 0;
-    if (speed > 170 && !focusMode) {
+    this.runnerAnim.age = (this.runnerAnim.age + dt) % 6;
+    this.runnerAnim.stride = speed > 10 ? (this.runnerAnim.stride + dt * speed / 29) % 1 : 0;
+    if (!motion) this.trail.length = 0;
+    if (motion && speed > 170 && !focusMode) {
       this.trailTimer += dt;
       if (this.trailTimer > 0.045) {
         this.trailTimer = 0;
-        this.trail.push({ x: sim.player[0], y: sim.player[1], pose: sprites.resolveRunnerPose(sim, this.runnerAnim), age: 0 });
+        this.trail.push({ x: sim.player[0], y: sim.player[1], cel: runnerCel(sim, this.runnerAnim, false), age: 0 });
         if (motion) this.dust(sim.player[0], sim.player[1], 1);
       }
     }
@@ -632,7 +643,8 @@ export class WorldRenderer {
     sim.level.guards.forEach((guard, i) => {
       const anim = this.guardAnim[i];
       const gSpeed = Math.hypot(guard.velocity[0], guard.velocity[1]);
-      anim.phase = gSpeed > 4 ? anim.phase + dt * (gSpeed / 12) : 0;
+      anim.age = (anim.age + dt) % 6;
+      anim.stride = gSpeed > 4 ? (anim.stride + dt * gSpeed / 32) % 1 : 0;
       if (guard.mode !== anim.lastMode) {
         if (guard.mode !== RETURN && guard.mode !== 0) anim.pop = 1;
         else if (anim.lastMode !== RETURN && anim.lastMode !== 0) anim.back = 1.4;
@@ -797,7 +809,7 @@ export class WorldRenderer {
     view.zoom = zoom;
 
     const [px, py] = this.interpolatedPlayer(session);
-    const agentSightOnly = isAgent && Boolean(options.agentSightOnly);
+    const agentSightOnly = Boolean(session?.ops || (isAgent && options.agentSightOnly));
     const poly = title ? null : castVisibilityPolygon(this.occluders, px, py, PLAYER_PERCEPTION_DISTANCE, 64);
     const live = !title && !sim.terminated && !sim.truncated;
     this.prepareSecurity(session, px, py, agentSightOnly, title);
@@ -883,17 +895,18 @@ export class WorldRenderer {
     const guards = sim.level.guards;
     const cams = sim.level.cameras;
     const a = session ? session.interpAlpha : 1;
+    const eligible = position => !session?.ops || (sim.playerCanTrackSecurity?.(position) ?? true);
     for (let i = 0; i < guards.length; i++) {
       const g = guards[i];
       const p = this.gpos[i] || (this.gpos[i] = [0, 0]);
       const prev = session && session.prevGuards[i];
       p[0] = prev ? prev[0] + (g.position[0] - prev[0]) * a : g.position[0];
       p[1] = prev ? prev[1] + (g.position[1] - prev[1]) * a : g.position[1];
-      this.glos[i] = title || (this.inView(p[0], p[1], 64) && this.sees(px, py, p[0], p[1]));
+      this.glos[i] = title || (eligible(g.position) && this.inView(p[0], p[1], 64) && this.sees(px, py, p[0], p[1]));
     }
     for (let i = 0; i < cams.length; i++) {
       const [cx, cy] = cams[i].position;
-      this.cvis[i] = !agentSightOnly || (this.inView(cx, cy, CAMERA_VISION_DISTANCE + 32) && this.sees(px, py, cx, cy, 40));
+      this.cvis[i] = !agentSightOnly || (eligible(cams[i].position) && this.inView(cx, cy, CAMERA_VISION_DISTANCE + 32) && this.sees(px, py, cx, cy, 40));
     }
     let n = 0;
     for (let i = 0; i < cams.length; i++) {
@@ -905,7 +918,7 @@ export class WorldRenderer {
     for (let i = 0; i < guards.length; i++) {
       const g = guards[i];
       const p = this.gpos[i];
-      if (!this.inView(p[0], p[1], dist + 32)) continue;
+      if (!eligible(g.position) || !this.inView(p[0], p[1], dist + 32)) continue;
       if (agentSightOnly && !(Math.hypot(p[0] - px, p[1] - py) <= PLAYER_PERCEPTION_DISTANCE + 40 && hasAnalyticLOS(this.occluders, px, py, p[0], p[1]))) continue;
       const state = g.mode === CHASE ? 2 : isWary(g.mode) || g.awareness > 0.05 ? 1 : 0;
       this.pushCone(n++, p[0], p[1], g.facing, GUARD_HALF, dist, state, false, g.awareness, i);
@@ -1497,8 +1510,8 @@ export class WorldRenderer {
     ctx.stroke();
 
     const angle = Math.atan2(hy, hx);
-    const dirPose = { atlas: 'chars', rect: sprites.resolveRunnerPose({ velocity: [0, 0], heading: [hx, hy], damageCooldown: 0, activeHack: null }, { facing: facingIndex(angle), phase: 0 }).rect, flip: hx < -0.1, height: 38 };
-    const drawn = sprites.drawSpritePose(ctx, dirPose, gx, gy, { alpha: done ? 0.28 : 0.55, tint: '#8AC4E6' });
+    const cel = { palette: 0, facing: facingIndex(angle), pose: 'idle', frame: 0 };
+    const drawn = drawPixelCel(ctx, cel, gx, gy, { alpha: done ? 0.28 : 0.55, tint: '#8AC4E6' });
     if (!drawn) {
       ctx.globalAlpha = 0.55;
       sprites.drawFallbackRunner(ctx, gx, gy, angle, '#8AC4E6');
@@ -1544,6 +1557,7 @@ export class WorldRenderer {
       const [dx, dy] = this.interpolatedDrone(drone, i, session);
       if (!this.inView(dx, dy, 48)) return;
       if (agentSightOnly && !this.sees(px, py, dx, dy)) return;
+      if (session?.ops && sim.playerCanTrackSecurity?.(drone.position) === false) return;
       put(dy + 800, 3, i, dx, dy);
     });
     for (let i = n; i < list.length; i++) list[i].y = Infinity;
@@ -1566,7 +1580,7 @@ export class WorldRenderer {
   drawRunner(ctx, x, y) {
     const sim = this.sim;
     for (const ghost of this.trail) {
-      sprites.drawSpritePose(ctx, ghost.pose, ghost.x, ghost.y, { alpha: 0.24 * (1 - ghost.age / 0.24), tint: UI.runner });
+      drawPixelCel(ctx, ghost.cel, ghost.x, ghost.y, { alpha: 0.24 * (1 - ghost.age / 0.24), tint: UI.runner });
     }
     ctx.fillStyle = 'rgba(0,0,0,0.46)';
     ctx.beginPath();
@@ -1591,19 +1605,10 @@ export class WorldRenderer {
       }
     }
 
-    // Hit strobe; reduced motion holds a steady tint for the knock instead
-    if (sim.damageCooldown > 0 && (this.reducedMotion ? this.hurt > 0.35 : Math.floor(this.time * 16) % 2 === 0)) {
-      const pose = sprites.resolveRunnerPose(sim, this.runnerAnim);
-      if (!sprites.drawSpritePose(ctx, pose, x, y, { tint: UI.red, alpha: 0.9 })) {
-        sprites.drawFallbackRunner(ctx, x, y, Math.atan2(sim.heading[1], sim.heading[0]), UI.red);
-      }
-      return;
-    }
-
-    const moving = Math.hypot(sim.velocity[0], sim.velocity[1]) > 10;
-    const bob = moving || this.reducedMotion ? 0 : Math.sin(this.time * 2.8) * 0.6;
-    const pose = sprites.resolveRunnerPose(sim, this.runnerAnim);
-    if (!sprites.drawSpritePose(ctx, pose, x, y, { bob })) {
+    // One brief knockback cel, then keep the character visible. The ring
+    // above communicates ongoing damage cooldown without a rapid strobe.
+    const cel = runnerCel(sim, this.runnerAnim, this.reducedMotion);
+    if (!drawPixelCel(ctx, cel, x, y)) {
       sprites.drawFallbackRunner(ctx, x, y, Math.atan2(sim.heading[1], sim.heading[0]), UI.runner);
     }
   }
@@ -1625,19 +1630,20 @@ export class WorldRenderer {
       ctx.stroke();
     }
 
-    // A guard about to rush closes a red ring on itself, then trails streaks.
+    // A rushing guard's existing warning is independent of its close-range
+    // strike. Preserve both; none of these effects changes simulation state.
     const wait = chase && guard.burstAt ? guard.burstAt - this.sim.elapsedTicks : NaN;
     if (wait > 0) {
       ctx.strokeStyle = UI.red;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(x, y - 12, 14 + wait * 0.8, 0, TAU);
-      ctx.stroke();
-    } else if (wait > -84) {
-      ctx.strokeStyle = rgba(UI.red, 0.6);
       ctx.lineWidth = 2;
       ctx.beginPath();
-      for (const o of [-7, 0, 7]) {
+      ctx.arc(x, y - 10, 13 + (this.reducedMotion ? 4 : Math.min(16, wait * 0.8)), 0, TAU);
+      ctx.stroke();
+    } else if (wait > -84 && !this.reducedMotion) {
+      ctx.strokeStyle = rgba(UI.red, 0.55);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (const o of [-6, 0, 6]) {
         const c = Math.cos(guard.facing), s = Math.sin(guard.facing);
         ctx.moveTo(x - c * 10 - s * o, y - 10 - s * 10 + c * o);
         ctx.lineTo(x - c * 26 - s * o, y - 10 - s * 26 + c * o);
@@ -1645,10 +1651,20 @@ export class WorldRenderer {
       ctx.stroke();
     }
 
-    const pose = sprites.resolveGuardPose(guard, this.guardAnim[index]);
-    const flash = guard.attackWindup > 0 && (this.reducedMotion || Math.floor(this.time * 20) % 2 === 0);
-    if (!sprites.drawSpritePose(ctx, pose, x, y, { tint: flash ? UI.red : null })) {
-      sprites.drawFallbackGuard(ctx, x, y, guard);
+    const cel = guardCel(guard, this.guardAnim[index], facingIndex(guard.facing), this.reducedMotion);
+    if (!drawPixelCel(ctx, cel, x, y)) sprites.drawFallbackGuard(ctx, x, y, guard);
+    if (guard.attackWindup > 0 && inLos) {
+      const charge = Math.min(1, guard.attackWindup / GUARD_STRIKE_WINDUP_SECONDS);
+      // A fixed, shape-coded fuse: all marks stay visible, fill left to right.
+      // It is a timing cue, not a suggested strike radius.
+      for (let i = 0; i < 3; i++) {
+        const left = Math.round(x - 9 + i * 7);
+        const top = Math.round(y - 44);
+        ctx.fillStyle = '#0C0C16';
+        ctx.fillRect(left - 1, top - 1, 6, 6);
+        ctx.fillStyle = i < Math.ceil(charge * 3) ? '#FF846F' : '#6C4047';
+        ctx.fillRect(left, top, 4, 4);
+      }
     }
     ctx.restore();
   }
@@ -1662,10 +1678,10 @@ export class WorldRenderer {
       ctx.strokeStyle = rgba(UI.red, 0.85);
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.arc(x, y - 20, 14 + Math.sin(this.time * 24) * 2, 0, TAU);
+      ctx.arc(x, y - 20, 14 + (this.reducedMotion ? 0 : Math.sin(this.time * 10) * 2), 0, TAU);
       ctx.stroke();
     }
-    sprites.drawDrone(ctx, drone, this.time, x, y);
+    sprites.drawDrone(ctx, drone, this.time, x, y, this.reducedMotion);
   }
 
   // Fog of war: live sight in full colour, explored memory under a cool
@@ -1814,8 +1830,8 @@ export class WorldRenderer {
       const chase = g.mode === CHASE;
       const wary = isWary(g.mode);
       const state = chase ? 2 : wary || g.awareness > 0.02 ? 1 : fx.back > 0 ? 0 : -1;
-      const by = sy - 44 * zoom - 6;
-      if (state >= 0) this.badge(ctx, sx, by, state, g.awareness, fx.pop, inLos ? 1 : 0.72, g.mode === SEARCH, state === 0 ? Math.min(1, fx.back / 0.5) : 1);
+      const by = sy - (g.attackWindup > 0 ? 55 : 41) * zoom - 6;
+      if (state >= 0) this.badge(ctx, sx, by, state, g.awareness, fx.pop, inLos ? 1 : 0.72, g.mode === SEARCH, state === 0 ? Math.min(1, fx.back / 0.5) : 1, g.mode === INVESTIGATE);
       if (fx.radio > 0 || g.radioJammedFor > 0) this.radioGlyph(ctx, sx + 16, by - 6, g.radioJammedFor > 0);
     });
 
@@ -1853,9 +1869,9 @@ export class WorldRenderer {
 
   // State badge: amber '?' with an awareness ring (dashed orbit while searching),
   // red '!' with a pulse on chase/lock, grey '?' fading as a guard gives up.
-  badge(ctx, x, y, state, awareness, pop, alpha, searching, fade) {
+  badge(ctx, x, y, state, awareness, pop, alpha, searching, fade, investigating = false) {
     const r = 8.5;
-    const s = 1 + 0.4 * Math.sin(pop * Math.PI);
+    const s = this.reducedMotion ? 1 : 1 + 0.3 * Math.sin(pop * Math.PI);
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(s, s);
@@ -1906,7 +1922,18 @@ export class WorldRenderer {
         ctx.setLineDash([]);
       }
       ctx.fillStyle = col;
-      ctx.fillText('?', 0, 0.5);
+      if (searching) {
+        // Crosshair and hollow center differentiate searching from noticing.
+        for (const [x, y] of [[-1, -5], [-1, 3]]) ctx.fillRect(x, y, 2, 3);
+        for (const [x, y] of [[-5, -1], [3, -1]]) ctx.fillRect(x, y, 3, 2);
+      } else if (investigating) {
+        ctx.fillRect(-4, -3, 3, 2);
+        ctx.fillRect(-2, -1, 3, 2);
+        ctx.fillRect(-4, 1, 3, 2);
+        ctx.fillRect(1, -3, 3, 2);
+        ctx.fillRect(3, -1, 2, 2);
+        ctx.fillRect(1, 1, 3, 2);
+      } else ctx.fillText('?', 0, 0.5);
     }
     ctx.restore();
   }

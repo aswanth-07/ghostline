@@ -1,0 +1,21 @@
+{
+  "status": "cpu_ort_parity_pass",
+  "ops_fingerprint": "bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2",
+  "checkpoint_sha256": "2e6fbb8bbde11943706bed0ae542d8f4a8faba2e036bd26066617f31b8b2c8ae",
+  "onnx_sha256": "ed56b506f0afb8edf7ab47cabeea54421bb8ce94e491b5898ddcfd8c147b6379",
+  "samples": 1000,
+  "tiers": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "action_mismatches": 0,
+  "first_mismatch": null,
+  "max_absolute_logit_difference": 2.6702880859375e-05,
+  "onnx_cpu_latency_ms_p50": 1.1450559999275356,
+  "onnx_cpu_latency_ms_p95": 13.531909200003144,
+  "target": "onnxruntime CPUExecutionProvider; not a browser/WASM result"
+}

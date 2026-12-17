@@ -266,3 +266,39 @@ test('the monitor is read-only in Tactical too', () => {
   assert.deepEqual(watched.digests, bare.digests);
   assert.equal(watched.result.success, true);
 });
+
+
+test('Operations alarm exposes a direct detection without leaking unseen security locations', () => {
+  const make = () => ({
+    elapsedTicks: 1,
+    level: {
+      guards: [{ mode: 0, awareness: 0, position: [30, 30] }],
+      cameras: [{ awareness: 0, detected: false, disabledFor: 0, position: [60, 60] }],
+    },
+    player: [0, 0],
+    drones: [{ position: [90, 90], disabledFor: 0 }],
+    trace: 5,
+    ruleset: 'ops',
+    playerCanTrackSecurity() { return false; },
+  });
+  const sim = make();
+  const monitor = new SecurityMonitor(sim);
+  const events = [];
+  sim.elapsedTicks++;
+  sim.level.guards[0].mode = 4;
+  sim.level.guards[0].awareness = 1;
+  sim.level.cameras[0].detected = true;
+  sim.seenByGuard = true;
+  monitor.observe(sim, events);
+  assert.equal(monitor.status.phase, ALARM.ALERT);
+  assert.equal(monitor.status.pursuers, 0);
+  assert.equal(monitor.status.cameraLocks, 0);
+  assert.deepEqual(monitor.status.threats, []);
+  assert.deepEqual(events.map(e => e.kind), ['alarm_phase']);
+
+  sim.playerCanTrackSecurity = ([x]) => x === 30;
+  sim.elapsedTicks++;
+  monitor.observe(sim);
+  assert.equal(monitor.status.pursuers, 1);
+  assert.deepEqual(monitor.status.threats.map(t => t.kind), ['guard']);
+});

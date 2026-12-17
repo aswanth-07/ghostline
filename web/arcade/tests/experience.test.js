@@ -7,7 +7,7 @@ import { TIERS } from '../src/core/config.js';
 import { TACTICAL_SPECS } from '../src/game/tactical.js';
 import { Store } from '../src/engine/storage.js';
 import {
-  MissionCues, RANKS, aiRecord, bestKey, humanComparison, missionRank, parSeconds, rankPoints, threatIntel,
+  MissionCues, RANKS, aiRecord, bestKey, failureBrief, heistObjectives, humanComparison, missionRank, opsIntel, parSeconds, playHint, rankPoints, threatIntel,
 } from '../src/game/experience.js';
 
 const map = MAPS[1];
@@ -185,6 +185,9 @@ test('the AI record and personal-best key follow the layout', () => {
   assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:heist-1`);
   assert.notEqual(bestKey(randomMap(map.tier, map.seed), true), bestKey(map, true), 'a custom run never counts as a campaign clear');
   assert.equal(bestKey(map, false), `${map.tier}:${map.seed}:v1`);
+  assert.equal(bestKey(map, false, true), `${map.tier}:${map.seed}:ops-1`);
+  assert.notEqual(bestKey(randomMap(map.tier, map.seed), false, true), bestKey(map, false, true));
+  assert.equal(humanComparison({ ...human, layout: 'ops' }, map), null);
 });
 
 test('threat intel is derived from the spec tables, never hardcoded', () => {
@@ -266,4 +269,47 @@ test('personal bests keep the faster time and the better rank independently', ()
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
     else delete globalThis.localStorage;
   }
+});
+
+test('field coach follows input, threat, the active download and extraction', () => {
+  const sim = new Session({ ...map, controller: 'human', agent: passive, tactical: true }).sim;
+  assert.equal(playHint(sim, { moved: false }).label, 'MOVEMENT');
+  assert.match(playHint(sim, { moved: false, touch: true }).text, /stick/);
+  assert.equal(playHint(sim, { alarm: 2 }).label, 'BREAK SIGHT');
+  sim.activeHack = sim.level.heist.keys[0].terminalId;
+  assert.equal(playHint(sim, { mapOpened: true }).label, 'LINKING');
+  assert.equal(playHint(sim, { alarm: 2 }).label, 'BREAK SIGHT', 'danger deprioritizes a download');
+  sim.activeHack = null;
+  assert.equal(playHint(sim).label, 'PLAN');
+  assert.equal(playHint(sim, { mapOpened: true }).label, 'ACCESS KEYS');
+  sim.level.heist.alarmTick = sim.elapsedTicks;
+  assert.equal(playHint(sim).label, 'VAULT OPEN', 'alarm tick zero still counts');
+  sim.data = sim.level.quota;
+  assert.equal(playHint(sim).label, 'EXTRACT');
+});
+
+test('debrief names the exact failed stage and picks a different retry tip', () => {
+  const sim = new Session({ ...map, controller: 'human', agent: passive, tactical: true }).sim;
+  const failure = { success: false, quota: 1, data: 0, pulseUses: 0, failReason: 'contract_expired' };
+  assert.deepEqual(heistObjectives(sim), { stage: 0, linked: 0, total: sim.level.heist.keys.length });
+  assert.equal(failureBrief(failure, sim).stalled, 'Access keys');
+  sim.level.heist.alarmTick = 100;
+  assert.equal(heistObjectives(sim).stage, 1);
+  assert.equal(failureBrief(failure, sim).stalled, 'Vault download');
+  assert.match(failureBrief(failure, sim).tip, /last key/);
+  sim.data = sim.level.quota;
+  assert.equal(heistObjectives(sim).stage, 2);
+  assert.equal(failureBrief({ ...failure, data: 1 }, sim).stalled, 'Extraction');
+  assert.match(failureBrief({ ...failure, failReason: 'integrity_lost' }, sim).reason, /depleted/);
+  assert.equal(failureBrief({ ...failure, success: true }, sim), null);
+});
+
+test('Operations intel describes the actual roster and marked route choices', () => {
+  const base = { guards: [], terminals: [], bypassDoors: [], priorityTerminalId: null };
+  assert.deepEqual(opsIntel(base), { patrols: 0, sweepers: 0, sentries: 0, bypasses: 0, cache: null });
+  const contract = {
+    ...base, guards: [{ grade: 0 }, { grade: 0 }, { grade: 1 }],
+    terminals: [{ terminalId: 7, value: 2 }], priorityTerminalId: 7, bypassDoors: [[4, 5], [9, 2]],
+  };
+  assert.deepEqual(opsIntel(contract), { patrols: 2, sweepers: 1, sentries: 0, bypasses: 2, cache: 2 });
 });

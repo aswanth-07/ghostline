@@ -88,12 +88,18 @@ export class SecurityMonitor {
     let seen = false;
     let exposure = 0;
     let n = 0;
+    const ops = sim.ruleset === 'ops';
+    const track = position => !ops || sim.playerCanTrackSecurity?.(position) === true;
 
     const guards = level.guards;
     for (let i = 0; i < guards.length; i++) {
       const g = guards[i];
       const mode = g.mode;
       const before = this.guardMode[i];
+      const beforeAwareness = this.guardAware[i];
+      this.guardMode[i] = mode;
+      this.guardAware[i] = g.awareness;
+      if (!track(g.position)) continue;
       if (mode !== before) {
         const kind = mode === SEARCH ? (before === CHASE ? 'guard_searching' : null) : GUARD_EVENTS[mode];
         if (kind) push(events, kind, g.position, i);
@@ -101,41 +107,47 @@ export class SecurityMonitor {
       if (mode === CHASE) pursuers += 1;
       else if (mode === SUSPICIOUS || mode === INVESTIGATE || mode === SEARCH) searchers += 1;
       if (g.awareness > NOTICE) noticing = true;
-      if (g.awareness > this.guardAware[i] || g.awareness >= 1) seen = true;
+      if (g.awareness > beforeAwareness || g.awareness >= 1) seen = true;
       if (g.awareness > exposure) exposure = g.awareness;
       if (g.awareness > TRACKED || mode === CHASE) n = this.threat(n, 'guard', i, g.position, g.awareness, mode);
-      this.guardMode[i] = mode;
-      this.guardAware[i] = g.awareness;
     }
 
     const cameras = level.cameras;
     for (let i = 0; i < cameras.length; i++) {
       const c = cameras[i];
       const live = !(c.disabledFor > 0);
-      if (!live && !(this.camOff[i] > 0)) push(events, 'camera_offline', c.position, i);
-      if (live) {
-        if (c.awareness > NOTICE && !(this.camAware[i] > NOTICE)) push(events, 'camera_noticing', c.position, i);
-        if (c.detected && !this.camLocked[i]) push(events, 'camera_lock', c.position, i);
-        if (c.detected) locks += 1;
-        else if (c.awareness > NOTICE) noticing = true;
-        if (c.awareness > this.camAware[i] || c.detected) seen = true;
-        if (c.awareness > exposure) exposure = c.awareness;
-        if (c.awareness > TRACKED || c.detected) n = this.threat(n, 'camera', i, c.position, c.awareness, c.detected ? 1 : 0);
-      }
+      const beforeOff = this.camOff[i];
+      const beforeAwareness = this.camAware[i];
+      const beforeLock = this.camLocked[i];
       this.camAware[i] = c.awareness;
       this.camLocked[i] = c.detected ? 1 : 0;
       this.camOff[i] = c.disabledFor;
+      if (!track(c.position)) continue;
+      if (!live && !(beforeOff > 0)) push(events, 'camera_offline', c.position, i);
+      if (live) {
+        if (c.awareness > NOTICE && !(beforeAwareness > NOTICE)) push(events, 'camera_noticing', c.position, i);
+        if (c.detected && !beforeLock) push(events, 'camera_lock', c.position, i);
+        if (c.detected) locks += 1;
+        else if (c.awareness > NOTICE) noticing = true;
+        if (c.awareness > beforeAwareness || c.detected) seen = true;
+        if (c.awareness > exposure) exposure = c.awareness;
+        if (c.awareness > TRACKED || c.detected) n = this.threat(n, 'camera', i, c.position, c.awareness, c.detected ? 1 : 0);
+      }
     }
 
     for (let i = 0; i < sim.drones.length; i++) {
       const d = sim.drones[i];
+      if (!track(d.position)) continue;
       n = this.threat(n, 'drone', i, d.position, d.disabledFor > 0 ? 0 : 1, d.disabledFor > 0 ? 0 : 1);
     }
     s.threats.length = n;
 
+    // A direct detection is public even when the runner cannot pinpoint the
+    // source; alert phase can show it without exposing a hidden threat object.
+    const contact = ops && (sim.seenByGuard || cameras.some(c => c.detected));
     let target = ALARM.CALM;
     if (sim.lockdown || sim.trace >= TRACE_MAX) target = ALARM.LOCKDOWN;
-    else if (pursuers || locks || level.heist?.alarmTick != null) target = ALARM.ALERT;
+    else if (pursuers || locks || contact || level.heist?.alarmTick != null) target = ALARM.ALERT;
     else if (searchers || noticing) target = ALARM.CAUTION;
 
     let phase = s.phase;
@@ -159,6 +171,6 @@ export class SecurityMonitor {
     s.searchers = searchers;
     s.cameraLocks = locks;
     s.exposure = exposure > 1 ? 1 : exposure;
-    if (seen) s.lastSeenSeconds = sim.elapsedSeconds;
+    if (seen || contact) s.lastSeenSeconds = sim.elapsedSeconds;
   }
 }

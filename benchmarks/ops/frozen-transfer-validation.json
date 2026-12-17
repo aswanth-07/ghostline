@@ -1,0 +1,262 @@
+{
+  "environment": "GhostlineOps-v0",
+  "ops_fingerprint": "bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2",
+  "classic_fingerprint": "521c449a8bd9a540977a918f5b094dd3aeff44cc579a55f75e22a74bab20e129",
+  "split": "validation",
+  "offset": 600,
+  "decision_cap": null,
+  "baseline_sha256": "76baa30af55cdaa2e71bb6ba06672bd9203455552358017505685827240b2e47",
+  "baseline_runtime": "pytorch CPU",
+  "candidate_pytorch_sha256": null,
+  "reused_transfer_report_sha256": null,
+  "latency_note": "Host timing only; candidate uses PyTorch; never compare runtimes as a policy result",
+  "clean_extraction_definition": "successful extraction with zero damage and zero detections",
+  "tiers": {
+    "5": {
+      "transfer": {
+        "completed": 6,
+        "capped": 0,
+        "successes": 6,
+        "clean_extractions": 2,
+        "wilson_95": [
+          0.6096657120978346,
+          1
+        ],
+        "mean_damage": 0,
+        "median_max_trace": 59.913333333333334
+      }
+    },
+    "6": {
+      "transfer": {
+        "completed": 6,
+        "capped": 0,
+        "successes": 6,
+        "clean_extractions": 1,
+        "wilson_95": [
+          0.6096657120978346,
+          1
+        ],
+        "mean_damage": 0,
+        "median_max_trace": 76.4916666666667
+      }
+    }
+  },
+  "episodes": [
+    {
+      "tier": 5,
+      "seed": 13400600,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 23.783333333333335,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 238,
+        "action_sha256": "e2350ff8a158283078df571923c5393b207e917b78f64865f82897afd0f67b53",
+        "median_policy_latency_ms": 2.574712000011914
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400601,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 21.716666666666665,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 218,
+        "action_sha256": "35eeb733f3eb69f49416716a970c7d6178789da993b1f79f452180ae1df09ae4",
+        "median_policy_latency_ms": 2.5859935000198675
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400602,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 24.066666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 241,
+        "action_sha256": "9308fcabf5b7bdb5a19ca767b7d7e6b9bfbe267310736916be72cff2125f016b",
+        "median_policy_latency_ms": 2.6379669999414546
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400603,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.116666666666667,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 9,
+        "quota": 7,
+        "decisions": 262,
+        "action_sha256": "a66f325246e2a79a8b1918c055f86d153a3e10dcb62c0edc933863da55c1587a",
+        "median_policy_latency_ms": 2.1689984999966327
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400604,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 28.466666666666665,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 7,
+        "quota": 7,
+        "decisions": 285,
+        "action_sha256": "fd01473c8fef8cb1816f03740612f19516a01a56439199c9e2543b1b916e840b",
+        "median_policy_latency_ms": 2.824016999966261
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400605,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 28.366666666666667,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 3,
+        "data": 7,
+        "quota": 7,
+        "decisions": 284,
+        "action_sha256": "718592549a99892053370b3c29c4795ab9f9c092954e271be8ba53761016baf6",
+        "median_policy_latency_ms": 2.6091975000213097
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500600,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 30.3,
+        "max_trace": 100.0,
+        "damage": 0,
+        "detections": 4,
+        "data": 10,
+        "quota": 8,
+        "decisions": 303,
+        "action_sha256": "57595e08e3723d85c74d59b6f78783a8aaaec80047f0b76fd0ec7492d5bc50b9",
+        "median_policy_latency_ms": 2.6942729999746007
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500601,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.066666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 10,
+        "quota": 8,
+        "decisions": 261,
+        "action_sha256": "0268a900a9dbac703d98cc0359e7ac62545d2dc96e535548424ca31443316631",
+        "median_policy_latency_ms": 2.876706000051854
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500602,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 20.616666666666667,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 2,
+        "data": 10,
+        "quota": 8,
+        "decisions": 207,
+        "action_sha256": "1d9fb6735535c7b3a775c56d7daccb6dee39197ccde5c8b5f6f3ce5422858d7d",
+        "median_policy_latency_ms": 3.4462779999557824
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500603,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 22.066666666666666,
+        "max_trace": 85.75833333333354,
+        "damage": 0,
+        "detections": 3,
+        "data": 9,
+        "quota": 8,
+        "decisions": 221,
+        "action_sha256": "a6e834b69c6614d4cbc64af4d8c327ea69013a41f97886cb535124d70785b464",
+        "median_policy_latency_ms": 2.916652000067188
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500604,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 33.4,
+        "max_trace": 84.0550000000001,
+        "damage": 0,
+        "detections": 4,
+        "data": 10,
+        "quota": 8,
+        "decisions": 334,
+        "action_sha256": "1d99bd61a9ab5a09b4873d029f43b67979c4a3c2c5167add29116f8b4259fd3c",
+        "median_policy_latency_ms": 2.9758079999737674
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500605,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.566666666666666,
+        "max_trace": 68.9283333333333,
+        "damage": 0,
+        "detections": 2,
+        "data": 8,
+        "quota": 8,
+        "decisions": 266,
+        "action_sha256": "f0ad56b9af82b2e4ef1ee26895a285d8277e36bbb4c6586f1c9e14045210b7e1",
+        "median_policy_latency_ms": 2.6436480000029405
+      }
+    }
+  ]
+}

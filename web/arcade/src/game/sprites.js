@@ -1,8 +1,5 @@
-// Cleaned high-craft 3/4 pixel-art sprite atlas manager.
-// Uses the exact verified crop coordinates from src/ghostline/presentation.py
-// for environment props, runner/guard 8-direction + diagonal locomotion loops,
-// wall cameras, and response drones, with crisp architectural fallbacks while
-// atlases finish decoding.
+// Cleaned 3/4 sprite atlas manager for set props, wall cameras and drones.
+// Eight-way runner and guard cels are authored in pixel-actors.js.
 
 import { GUARD_MODE } from '../core/config.js';
 import { GRADE_COLORS, UI } from '../engine/palette.js';
@@ -33,27 +30,6 @@ export const ENV_REGIONS = Object.freeze({
 });
 
 export const CHAR_REGIONS = Object.freeze({
-  runner_s: [45, 68, 71, 129],
-  runner_se: [167, 68, 70, 132],
-  runner_e: [289, 68, 56, 132],
-  runner_n: [514, 68, 69, 132],
-  runner_ne: [628, 68, 71, 132],
-  runner_run_a: [748, 73, 82, 118],
-  runner_run_b: [865, 74, 111, 117],
-  runner_run_c: [1004, 73, 96, 118],
-  runner_dash: [1138, 94, 167, 103],
-  runner_link: [1379, 70, 133, 131],
-  runner_damage: [1505, 91, 130, 112],
-  guard_s: [41, 283, 77, 148],
-  guard_se: [165, 283, 74, 151],
-  guard_e: [285, 283, 60, 151],
-  guard_n: [514, 283, 74, 148],
-  guard_ne: [634, 283, 74, 150],
-  guard_walk: [763, 287, 89, 145],
-  guard_chase: [903, 287, 100, 143],
-  guard_suspicious: [1086, 287, 86, 147],
-  guard_run: [1242, 304, 102, 130],
-  guard_strike: [1413, 310, 153, 122],
   drone_s: [41, 536, 94, 77],
   drone_se: [187, 536, 84, 77],
   drone_e: [324, 537, 81, 77],
@@ -69,13 +45,6 @@ export const CHAR_REGIONS = Object.freeze({
   camera_damaged: [1532, 732, 101, 123],
 });
 
-export const DIAG_REGIONS = Object.freeze({
-  runner_ne: [[120, 51, 140, 199], [394, 56, 165, 185], [688, 56, 176, 189], [996, 51, 162, 189]],
-  runner_se: [[103, 354, 148, 193], [399, 360, 148, 175], [670, 357, 175, 188], [956, 356, 174, 181]],
-  guard_ne: [[120, 655, 140, 199], [394, 661, 165, 186], [688, 661, 176, 188], [996, 659, 162, 189]],
-  guard_se: [[103, 961, 148, 192], [399, 966, 149, 175], [670, 962, 175, 188], [956, 963, 174, 181]],
-});
-
 const DIR_MAP = [
   ['e', false], ['se', false], ['s', false], ['se', true],
   ['e', true], ['ne', true], ['n', false], ['ne', false],
@@ -89,11 +58,8 @@ class SpriteAtlasBank {
   constructor() {
     this.env = null;
     this.chars = null;
-    this.diag = null;
     this.loadedCount = 0;
     this.listeners = new Set();
-    this.tintCache = new Map();
-    this.gaitCache = new Map();
     this.started = false;
   }
 
@@ -116,7 +82,7 @@ class SpriteAtlasBank {
     this.started = true;
     const urls = globalThis.GHOSTLINE_RELEASE?.atlases;
     if (!urls) return;
-    for (const [key, url] of [['env', urls.env], ['chars', urls.chars], ['diag', urls.diag]]) {
+    for (const [key, url] of [['env', urls.env], ['chars', urls.chars]]) {
       if (!url) continue;
       const img = new Image();
       img.decoding = 'async';
@@ -127,27 +93,6 @@ class SpriteAtlasBank {
       };
       img.src = url;
     }
-  }
-
-  // Produce a tinted silhouette canvas of a specific atlas region (cached).
-  tinted(atlasName, rect, color) {
-    const img = this[atlasName];
-    if (!img || typeof document === 'undefined') return null;
-    const key = `${atlasName}:${rect.join(',')}:${color}`;
-    let cached = this.tintCache.get(key);
-    if (cached) return cached;
-    const [, , sw, sh] = rect;
-    const canvas = document.createElement('canvas');
-    canvas.width = sw;
-    canvas.height = sh;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(img, rect[0], rect[1], sw, sh, 0, 0, sw, sh);
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, sw, sh);
-    if (this.tintCache.size > 160) this.tintCache.clear();
-    this.tintCache.set(key, canvas);
-    return canvas;
   }
 
   drawProp(ctx, kind, px, py, pw, ph) {
@@ -192,169 +137,6 @@ class SpriteAtlasBank {
     ctx.strokeStyle = completed ? UI.green : UI.amber;
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 9.5, y - 9.5, 19, 13);
-  }
-
-  // Synthesize & cache a crisp 4-frame Up/Down (N/S) articulated walking gait
-  // from the cleaned front/back character sprite: alternating leg stride lift,
-  // contralateral arm swing, subtle shoulder sway, and vertical torso bounce.
-  gaitFrame(atlasName, rect, frame) {
-    const img = this[atlasName];
-    if (!img || typeof document === 'undefined') return null;
-    const f = ((frame % 4) + 4) % 4;
-    const key = `${atlasName}:${rect.join(',')}:${f}`;
-    let cached = this.gaitCache.get(key);
-    if (cached) return cached;
-
-    const [sx, sy, sw, sh] = rect;
-    const padX = 8;
-    const padY = 10;
-    const canvas = document.createElement('canvas');
-    canvas.width = sw + padX * 2;
-    canvas.height = sh + padY * 2;
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = false;
-
-    const hipY = Math.round(sh * 0.65);
-    const legH = sh - hipY;
-    const midX = Math.round(sw * 0.5);
-    const armW = Math.max(4, Math.round(sw * 0.24));
-    const shoulderY = Math.round(sh * 0.28);
-    const torsoH = hipY - shoulderY;
-
-    // 4-frame stride kinematics: [Left-plant, Contact-lift, Right-plant, Contact-lift]
-    const bob = [2, -3, 2, -3][f];
-    const sway = [-2.2, 0, 2.2, 0][f];
-    const leftLegDy = [3.5, 0, -6.5, 0][f];
-    const rightLegDy = [-6.5, 0, 3.5, 0][f];
-    const leftLegScale = f === 2 ? 0.84 : 1.0;
-    const rightLegScale = f === 0 ? 0.84 : 1.0;
-    const armSwing = [3.5, 0, -3.5, 0][f]; // Contralateral to leg stride
-
-    // 1. Left & right legs (drawn first so torso coat overlaps cleanly)
-    ctx.drawImage(
-      img,
-      sx, sy + hipY, midX, legH,
-      padX + sway * 0.35, padY + hipY + leftLegDy, midX, legH * leftLegScale,
-    );
-    ctx.drawImage(
-      img,
-      sx + midX, sy + hipY, sw - midX, legH,
-      padX + midX + sway * 0.35, padY + hipY + rightLegDy, sw - midX, legH * rightLegScale,
-    );
-
-    // 2. Center torso + head
-    ctx.drawImage(
-      img,
-      sx, sy, sw, shoulderY,
-      padX + sway, padY + bob, sw, shoulderY,
-    );
-    ctx.drawImage(
-      img,
-      sx + armW, sy + shoulderY, sw - armW * 2, torsoH,
-      padX + armW + sway, padY + shoulderY + bob, sw - armW * 2, torsoH,
-    );
-
-    // 3. Contralateral swinging left & right arms
-    ctx.drawImage(
-      img,
-      sx, sy + shoulderY, armW, torsoH,
-      padX + sway, padY + shoulderY + bob - armSwing, armW, torsoH,
-    );
-    ctx.drawImage(
-      img,
-      sx + sw - armW, sy + shoulderY, armW, torsoH,
-      padX + sw - armW + sway, padY + shoulderY + bob + armSwing, armW, torsoH,
-    );
-
-    if (this.gaitCache.size > 96) this.gaitCache.clear();
-    this.gaitCache.set(key, canvas);
-    return canvas;
-  }
-
-  resolveRunnerPose(sim, anim) {
-    const speed = Math.hypot(sim.velocity[0], sim.velocity[1]);
-    const dirIdx = anim.facing;
-    const [dir, flip] = DIR_MAP[dirIdx];
-    const moving = speed > 12;
-    const dashing = speed > 165;
-    if (sim.damageCooldown > 1.35) return { atlas: 'chars', rect: CHAR_REGIONS.runner_damage, flip, height: 34 };
-    if (dashing && dir !== 'n' && dir !== 's') return { atlas: 'chars', rect: CHAR_REGIONS.runner_dash, flip: sim.heading[0] < -0.1, height: 34 };
-    if (!moving && sim.activeHack !== null) return { atlas: 'chars', rect: CHAR_REGIONS.runner_link, flip: false, height: 38 };
-    const frame = Math.floor((anim.phase * 4.5) / TAU) % 4;
-    if (moving && this.diag && (dir === 'ne' || dir === 'se')) {
-      return { atlas: 'diag', rect: DIAG_REGIONS[`runner_${dir}`][frame], flip, height: 40 };
-    }
-    if (moving && dir === 'e') {
-      const cycle = [CHAR_REGIONS.runner_run_a, CHAR_REGIONS.runner_run_b, CHAR_REGIONS.runner_run_c, CHAR_REGIONS.runner_run_b];
-      return { atlas: 'chars', rect: cycle[frame], flip, height: 38 };
-    }
-    if (moving && (dir === 'n' || dir === 's')) {
-      return { atlas: 'chars', rect: CHAR_REGIONS[`runner_${dir}`], flip, height: 40, gait: frame };
-    }
-    return { atlas: 'chars', rect: CHAR_REGIONS[`runner_${dir}`], flip, height: 39 };
-  }
-
-  resolveGuardPose(guard, anim) {
-    const speed = Math.hypot(guard.velocity[0], guard.velocity[1]);
-    const dirIdx = facingIndex(guard.facing);
-    const [dir, flip] = DIR_MAP[dirIdx];
-    const moving = speed > 6;
-    if (guard.attackWindup > 0) return { atlas: 'chars', rect: CHAR_REGIONS.guard_strike, flip: Math.cos(guard.facing) < 0, height: 39 };
-    if (guard.mode === SUSPICIOUS && !moving) return { atlas: 'chars', rect: CHAR_REGIONS.guard_suspicious, flip, height: 40 };
-    const frame = Math.floor((anim.phase * 4.5) / TAU) % 4;
-    if (moving && this.diag && (dir === 'ne' || dir === 'se')) {
-      return { atlas: 'diag', rect: DIAG_REGIONS[`guard_${dir}`][frame], flip, height: 41 };
-    }
-    if (moving && dir === 'e') {
-      const cycle = guard.mode === CHASE
-        ? [CHAR_REGIONS.guard_chase, CHAR_REGIONS.guard_run, CHAR_REGIONS.guard_walk, CHAR_REGIONS.guard_run]
-        : [CHAR_REGIONS.guard_walk, CHAR_REGIONS.guard_e, CHAR_REGIONS.guard_run, CHAR_REGIONS.guard_e];
-      return { atlas: 'chars', rect: cycle[frame], flip, height: 40 };
-    }
-    if (moving && (dir === 'n' || dir === 's')) {
-      return { atlas: 'chars', rect: CHAR_REGIONS[`guard_${dir}`], flip, height: 41, gait: frame };
-    }
-    if (moving && guard.mode === CHASE) {
-      return { atlas: 'chars', rect: CHAR_REGIONS.guard_run, flip: Math.cos(guard.facing) < 0, height: 39 };
-    }
-    return { atlas: 'chars', rect: CHAR_REGIONS[`guard_${dir}`], flip, height: 40 };
-  }
-
-  drawSpritePose(ctx, pose, x, y, { alpha = 1, tint = null, bob = 0 } = {}) {
-    const img = this[pose.atlas];
-    if (!img) return false;
-    const [sx, sy, sw, sh] = pose.rect;
-    if (pose.gait !== undefined && !tint) {
-      const gait = this.gaitFrame(pose.atlas, pose.rect, pose.gait);
-      if (gait) {
-        const scale = pose.height / sh;
-        const dw = gait.width * scale;
-        const dh = gait.height * scale;
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.translate(x, y + 3 + bob + 10 * scale);
-        if (pose.flip) ctx.scale(-1, 1);
-        ctx.drawImage(gait, -dw * 0.5, -dh, dw, dh);
-        ctx.restore();
-        return true;
-      }
-    }
-    const dh = pose.height;
-    const dw = (sw / sh) * dh;
-    const source = tint ? this.tinted(pose.atlas, pose.rect, tint) : img;
-    if (!source) return false;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.translate(x, y + 3 + bob);
-    if (pose.flip) ctx.scale(-1, 1);
-    if (tint) ctx.drawImage(source, -dw * 0.5, -dh, dw, dh);
-    else ctx.drawImage(source, sx, sy, sw, sh, -dw * 0.5, -dh, dw, dh);
-    ctx.restore();
-    return true;
   }
 
   // LED language: slow green heartbeat when scanning, fast amber blink while
@@ -411,9 +193,9 @@ class SpriteAtlasBank {
     ctx.restore();
   }
 
-  drawDrone(ctx, drone, time, x, y) {
+  drawDrone(ctx, drone, time, x, y, steady = false) {
     const disabled = drone.disabledFor > 0;
-    const hover = disabled ? 6 : 20 + Math.sin(time * 4.5) * 2.5;
+    const hover = disabled ? 6 : 20 + (steady ? 0 : Math.sin(time * 4.5) * 2.5);
     const angle = typeof drone.facing === 'number' ? drone.facing : 0;
     const [dir, flip] = DIR_MAP[facingIndex(angle)];
     const key = drone.attackWindup > 0 ? 'drone_charge' : `drone_${dir}`;

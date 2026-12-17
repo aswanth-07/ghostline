@@ -15,12 +15,14 @@ const DT = 1 / SIM_HZ;
 const IDLE = { move: 0, dash: false, pulse: false };
 
 export class Session {
-  constructor({ seed, tier, controller, agent, mapId = null, tactical = false }) {
+  constructor({ seed, tier, controller, agent, mapId = null, tactical = false, simulation = null }) {
     this.seed = seed;
     this.tier = tier;
     this.mapId = mapId;
     this.tactical = Boolean(tactical);
-    this.sim = createMission(seed, tier, this.tactical);
+    this.sim = simulation || createMission(seed, tier, this.tactical);
+    this.ops = this.sim.ruleset === 'ops';
+    if (this.ops && controller !== 'human') throw new Error('Operations requires a manual controller until a matching policy is approved.');
     this.agent = agent;
     // Read-only alarm summary and derived presentation events (both modes).
     this.security = new SecurityMonitor(this.sim);
@@ -86,7 +88,7 @@ export class Session {
   }
 
   setController(controller) {
-    if (controller === this.controller || this.done || this.disposed) return;
+    if (controller === this.controller || this.done || this.disposed || (this.ops && controller === 'agent')) return;
     this.generation += 1;
     this.requesting = false;
     this.decided = false;
@@ -264,6 +266,7 @@ export class Session {
       decisions: this.decisions,
       mapId: this.mapId,
       tactical: this.tactical,
+      ...(this.ops ? { layout: 'ops' } : {}),
     };
   }
 

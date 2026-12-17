@@ -7,13 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-test('the static distribution ships hashed assets, atlases, font notices and a bounded initial interface', () => {
+test('the static distribution ships hashed assets, atlases, font notices and a bounded initial interface', async () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   const build = spawnSync(process.execPath, ['web/arcade/build.mjs'], { cwd: root, encoding: 'utf8' });
   assert.equal(build.status, 0, build.stderr);
   const out = join(root, '.web-build', 'arcade');
   const report = JSON.parse(readFileSync(join(out, 'build-report.json')));
-  for (const key of ['app', 'worker', 'css', 'weights']) {
+  for (const key of ['app', 'worker', 'css', 'weights', 'ops']) {
     const bytes = readFileSync(join(out, report[key].file));
     const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
     assert.ok(report[key].file.includes(`.${digest}.`), `${key} must use its content hash`);
@@ -26,6 +26,13 @@ test('the static distribution ships hashed assets, atlases, font notices and a b
   const html = readFileSync(join(out, 'index.html'), 'utf8');
   assert.ok(html.includes(report.css.file));
   assert.ok(html.includes(report.app.file));
+  assert.ok(!html.includes(report.ops.file), 'Operations must not preload in classic');
+  const operations = readFileSync(join(out, report.ops.file));
+  const { OpsSimulation } = await import(`data:text/javascript;base64,${operations.toString('base64')}`);
+  const operation = new OpsSimulation(1_016_006, 3);
+  assert.equal(operation.ruleset, 'ops');
+  assert.equal(operation.level.ruleset, 'ops');
+  assert.ok(operation.level.guards.some(guard => guard.grade === 1), 'the built module runs the paired Ops generator');
   assert.ok(html.includes('fonts/manrope-latin-wght-normal.woff2'));
   assert.ok(html.includes('fonts/jetbrains-mono-latin-wght-normal.woff2'));
   for (const file of ['LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'fonts/manrope-OFL-1.1.txt', 'fonts/jetbrains-mono-OFL-1.1.txt']) {

@@ -23,7 +23,7 @@ export function resolveParentOrigin(windowObject, documentObject) {
 }
 
 export function runCompleteMessage(result) {
-  if (!result) return null;
+  if (!result || result.layout === 'ops') return null;
   const controller = String(result.controller || '');
   if (!['human', 'agent', 'hybrid'].includes(controller)) return null;
   if (!Number.isInteger(result.tier) || result.tier < 1 || result.tier > 6) return null;

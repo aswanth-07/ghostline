@@ -202,24 +202,28 @@ export class ObservationEncoder {
     });
   }
 
-  // Every guard, camera and drone is live telemetry for the runner, so each
-  // percept is the actor's current state (see player_can_track_security).
+  // The released contract keeps live facility telemetry. Operations opts
+  // into a shared renderer/agent sight gate for current contacts only.
   securityPercepts() {
     const sim = this.sim;
     const percepts = [];
+    const canTrack = position => sim.playerCanTrackSecurity?.(position) ?? true;
     for (const guard of sim.level.guards) {
+      if (!canTrack(guard.position)) continue;
       percepts.push({
         kind: 0, position: guard.position, velocity: guard.velocity, facing: guard.facing,
         alert: guard.mode / GUARD_MODE_MAX, confidence: 1.0, grade: guard.grade,
       });
     }
     for (const camera of sim.level.cameras) {
+      if (!canTrack(camera.position)) continue;
       percepts.push({
         kind: 1, position: camera.position, velocity: [0, 0], facing: camera.angle,
         alert: camera.detected ? 1.0 : 0.0, confidence: 1.0, grade: 0,
       });
     }
     for (const drone of sim.drones) {
+      if (!canTrack(drone.position)) continue;
       percepts.push({
         kind: 2, position: drone.position, velocity: [0, 0], facing: drone.facing,
         alert: 1.0, confidence: 1.0, grade: 0,

@@ -1,0 +1,24 @@
+{
+  "ops_fingerprint": "bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2",
+  "scope": "local grid + rays only, alternating implementation order",
+  "tiers": {
+    "1": {
+      "paired_states": 96,
+      "vector_median_ms": 0.5504830000404581,
+      "scalar_median_ms": 7.29717549995712,
+      "ratio_of_medians": 13.255950682256872
+    },
+    "3": {
+      "paired_states": 96,
+      "vector_median_ms": 0.6310330000474096,
+      "scalar_median_ms": 8.248728499950175,
+      "ratio_of_medians": 13.071786260513234
+    },
+    "6": {
+      "paired_states": 96,
+      "vector_median_ms": 0.7970464999971227,
+      "scalar_median_ms": 10.81548749993999,
+      "ratio_of_medians": 13.569456110752677
+    }
+  }
+}

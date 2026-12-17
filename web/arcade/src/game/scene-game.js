@@ -26,10 +26,11 @@ export class GameScene {
     this.time = 0;
   }
 
-  enter({ map, mode, tactical = false }) {
+  enter({ map, mode, tactical = false, ops = null }) {
     this.map = map;
     this.mode = mode;
     this.tactical = Boolean(tactical);
+    this.ops = ops;
     this.start();
   }
 
@@ -48,6 +49,7 @@ export class GameScene {
       agent: this.app.agent,
       mapId: this.map.id,
       tactical: this.tactical,
+      simulation: this.ops ? new this.ops(this.map.seed, this.map.tier) : null,
     });
     this.session.speed = this.mode === 'watch' ? SPEEDS[this.speedIndex] : 1;
     this.app.world.setSim(this.session.sim, this.theme);
@@ -65,19 +67,20 @@ export class GameScene {
     this.stepTimer = 0;
     this.previewTick = -1;
     this.hasMoved = false;
+    this.mapOpened = false;
     this.lastSecond = Math.ceil(this.session.sim.remainingSeconds);
     this.soundAt.clear();
     this.briefing = this.makeBriefing();
     this.app.shell.resetHud();
     this.app.audio.playMusic(this.theme.music);
     this.app.announce(`${this.theme.name}. Level ${this.map.tier}. ${this.mode === 'watch' ? 'Neural policy active.' : 'Manual control active.'}${this.briefing ? ' Mission briefing.' : ''}`);
-    if (this.mode === 'play' && this.app.store.settings.ghost) this.ensureGhost();
+    if (!this.ops && this.mode === 'play' && this.app.store.settings.ghost) this.ensureGhost();
   }
 
   // The first launch of a sector shows a briefing; retries go straight in.
   // Watch mode (and debug sessions) dismiss it automatically after a countdown.
   makeBriefing() {
-    const key = `${this.map.id}:${this.map.tier}:${this.map.seed}:${this.mode}:${this.tactical}`;
+    const key = `${this.map.id}:${this.map.tier}:${this.map.seed}:${this.mode}:${this.ops ? 'ops' : this.tactical}`;
     if (this.briefed.has(key)) return null;
     this.briefed.add(key);
     const auto = this.mode === 'watch' || this.app.debug;
@@ -122,7 +125,12 @@ export class GameScene {
   // audio engine, panned and attenuated by its position relative to the runner.
   onEvents(events) {
     const app = this.app;
-    app.world.ingest(events);
+    const sim = this.session.sim;
+    const hasPosition = event => Number.isFinite(event.x) && Number.isFinite(event.y);
+    const pinpoint = event => !this.ops || !hasPosition(event)
+      || !(event.kind.startsWith('guard_') || event.kind.startsWith('camera_') || event.kind === 'radio' || event.kind === 'pursuit')
+      || Boolean(sim.playerCanTrackSecurity?.([event.x, event.y]));
+    app.world.ingest(this.ops ? events.filter(pinpoint) : events);
     const previous = this.cues.current;
     this.cues.ingest(events);
     if (previous !== this.cues.current) app.announce(this.cues.current.text);
@@ -133,7 +141,7 @@ export class GameScene {
       this.soundAt.set(event.kind, this.time);
       let pan = 0;
       let gain = 1;
-      if (Number.isFinite(event.x) && Number.isFinite(event.y)) {
+      if (hasPosition(event) && pinpoint(event)) {
         const dx = event.x - player[0];
         const dy = event.y - player[1];
         pan = Math.max(-1, Math.min(1, dx / 420));
@@ -147,7 +155,6 @@ export class GameScene {
     const input = this.app.input;
     const touch = this.app.shell.touch;
     const move = input.movement() || touch.move;
-    if (move) this.hasMoved = true;
     return {
       move,
       dash: input.isHeld('ShiftLeft', 'ShiftRight') || touch.dash,
@@ -156,7 +163,7 @@ export class GameScene {
   }
 
   takeControl(controller) {
-    if (this.session.done) return;
+    if (this.session.done || (this.ops && controller === 'agent')) return;
     this.app.input.clear();
     this.app.shell.clearTouch();
     this.session.setController(controller);
@@ -169,11 +176,13 @@ export class GameScene {
   }
 
   toggleController() {
+    if (this.ops) return;
     if (this.session.controller === 'agent') this.takeControl('human');
     else this.app.loadPolicy(true);
   }
 
   toggleGhost() {
+    if (this.ops) return;
     const next = !this.app.store.settings.ghost;
     this.app.store.set('ghost', next);
     if (next) {
@@ -190,7 +199,7 @@ export class GameScene {
   }
 
   ensureGhost() {
-    if (this.ghost || this.ghostLoading) return;
+    if (this.ops || this.ghost || this.ghostLoading) return;
     const token = ++this.ghostToken;
     this.ghostLoading = true;
     this.app.shell.refreshControls();
@@ -210,20 +219,20 @@ export class GameScene {
   }
 
   restart() {
-    this.app.launch(this.map, this.session.controller === 'human' ? 'play' : 'watch', true, { tactical: this.tactical });
+    this.app.launch(this.map, this.session.controller === 'human' ? 'play' : 'watch', true, { tactical: this.tactical, ops: Boolean(this.ops) });
   }
 
   switchMap(delta) {
     const index = MAPS.findIndex((map) => map.id === this.map.id);
     const nextMap = MAPS[((index < 0 ? 0 : index) + delta + MAPS.length) % MAPS.length];
-    this.app.launch(nextMap, this.session.controller === 'human' ? 'play' : 'watch', true, { tactical: this.tactical });
+    this.app.launch(nextMap, this.session.controller === 'human' ? 'play' : 'watch', true, { tactical: this.tactical, ops: Boolean(this.ops) });
   }
 
   nextMap() {
-    if (this.map.id === 'random') this.app.launch(randomMap(this.map.tier), this.mode, true, { tactical: this.tactical });
+    if (this.map.id === 'random') this.app.launch(randomMap(this.map.tier), this.mode, true, { tactical: this.tactical, ops: Boolean(this.ops) });
     else {
       const index = MAPS.findIndex((map) => map.id === this.map.id);
-      this.app.launch(MAPS[(index + 1) % MAPS.length], this.mode, true, { tactical: this.tactical });
+      this.app.launch(MAPS[(index + 1) % MAPS.length], this.mode, true, { tactical: this.tactical, ops: Boolean(this.ops) });
     }
   }
 
@@ -262,12 +271,12 @@ export class GameScene {
     this.debrief = result;
     this.rank = missionRank(result, this.map, this.tactical);
     if (result.controller === 'human') {
-      const key = bestKey(this.map, this.tactical);
+      const key = bestKey(this.map, this.tactical, Boolean(this.ops));
       const before = app.store.best(key);
       this.bestBefore = before ? { ...before } : null;
       this.newBest = app.store.recordRun(key, result, this.rank);
     }
-    app.embed.publishRunComplete(result);
+    if (!this.ops) app.embed.publishRunComplete(result);
     app.shell.open('results');
     const rank = this.rank;
     setTimeout(() => {
@@ -290,7 +299,7 @@ export class GameScene {
     if (!app.shell.blocking && !this.paused && !this.debrief) {
       if (input.consume('KeyR')) { this.restart(); return; }
       if (input.consume('KeyT')) this.toggleController();
-      if (input.consume('Tab')) { app.shell.open('map'); return; }
+      if (input.consume('KeyQ')) { app.shell.open('map'); return; }
       if (input.consume('KeyV') && session.controller === 'agent') app.shell.toggleSetting('vision');
       if (input.consume('KeyO') && session.controller === 'agent') app.shell.toggleSetting('agentSightOnly');
       if (input.consume('KeyG')) this.toggleGhost();
@@ -308,7 +317,10 @@ export class GameScene {
     if (session.controller === 'agent' && app.agent.state === 'failed' && !app.shell.panel && !session.done) {
       app.shell.open('loading', { takeover: false });
     }
-    session.update(dt, this.humanAction());
+    const before = session.sim.elapsedTicks;
+    const action = this.humanAction();
+    session.update(dt, action);
+    if (session.controller === 'human' && action.move && session.sim.elapsedTicks > before) this.hasMoved = true;
     if (!session.paused) this.cues.update(dt, session.sim);
 
     const sim = session.sim;

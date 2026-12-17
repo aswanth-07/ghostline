@@ -93,3 +93,13 @@ The 2026-07-16 interface pass is under `artifacts/qa/ui-refresh/` and `artifacts
 ## Audio
 
 All sound effects, ambient pads, and the trace-responsive tension layer are synthesized at runtime from original waveforms. Master, music, and effects volumes are independently adjustable. Sound captions are an opt-in accessibility mode identifying terminal handshakes, alerts, impacts, pulses, drone rotors, and extraction events; keeping them off by default prevents the standard HUD from becoming a continuous event log. The audio director owns two reserved music channels and only the SFX channels it starts; replacement/reconnected instances retire the preceding owner and shutdown never calls the process-wide mixer stop. The renderer initializes display and fonts without implicitly opening audio, allowing the director to choose a 44.1 kHz buffer (2048 samples in WebAssembly, 1024 on desktop) before sound creation. Score loops start on the first active contract update rather than at the browser connection gate, pause outside live gameplay, and remain suspended while the app or tab lacks focus. Their baked waveform headroom and 82.5 Hz-or-higher fundamentals replace the earlier continuous 46/55 Hz electrical drone, while channel crossfades still follow trace and lockdown. There are no external audio attribution requirements; any future imported sound must be added to `assets/licenses.json`.
+
+### Browser actor cels
+
+The current browser runner and three guard rigs are original source-authored,
+MIT-licensed pixel cels in `web/arcade/src/game/pixel-actors.js` (AI-assisted
+code/art; no external image inputs). Six-frame distance-based steps share a
+fixed foot pivot. Eight facings retain the silhouette in run, dash, link,
+hurt, patrol, listen, search, radio and strike states. The browser fetches
+only the pre-existing environment and camera/drone atlases. Desktop keeps
+the older bitmap actor atlases; their provenance and files are unchanged.

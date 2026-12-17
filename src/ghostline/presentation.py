@@ -584,6 +584,13 @@ class GhostlineRenderer:
         }
         for event in events:
             position = np.asarray(event.position, dtype=np.float32)
+            hidden_contact = (
+                self._operations_visibility
+                and event.kind in ("guard_clear", "drone_deployed")
+                and not self._visible_from_player(position)
+            )
+            if event.kind == "guard_clear" and hidden_contact:
+                continue
             if event.kind in ("damage", "lockdown", "failure"):
                 self.shake = max(self.shake, 4.0 if event.kind == "damage" else 2.0)
             if event.kind in captions and self.sound_captions_enabled:
@@ -621,7 +628,7 @@ class GhostlineRenderer:
                 "drone_warning": VIOLET,
                 "guard_clear": GREEN,
             }.get(event.kind)
-            if color is None:
+            if color is None or hidden_contact:
                 continue
             if self.reduced_motion:
                 continue
@@ -947,8 +954,11 @@ class GhostlineRenderer:
         # the extraction room.
         probe = rect.inflate(10, 10)
         watched: list[np.ndarray] = [self.sim.player]
-        watched.extend(guard.position for guard in self.sim.level.guards)
-        watched.extend(drone.position for drone in getattr(self.sim, "drones", ()))
+        actors = (*self.sim.level.guards, *getattr(self.sim, "drones", ()))
+        watched.extend(
+            actor.position for actor in actors
+            if not self._operations_visibility or self._visible_from_player(actor.position)
+        )
         for position in watched:
             if probe.collidepoint(self._world(position)):
                 return CHROME_OCCLUDED_ALPHA
@@ -1604,6 +1614,21 @@ class GhostlineRenderer:
 
         return self.sim.security_intel
 
+    @property
+    def _operations_visibility(self) -> bool:
+        return getattr(self.sim, "ruleset", None) == "ops"
+
+    def _player_context_hint(self) -> str:
+        hint = self.sim.context_hint
+        if not self._operations_visibility or not hint.startswith("SURVEILLANCE RISING"):
+            return hint
+        if any(
+            actor.awareness > 0.05 and self._visible_from_player(actor.position)
+            for actor in (*self.sim.level.cameras, *self.sim.level.guards)
+        ):
+            return hint
+        return "ENTER AN AMBER RING TO LINK DATA" if self.sim.hacks_completed == 0 and self.sim.elapsed_seconds < 22.0 else ""
+
     def _visible_from_player(
         self,
         position: np.ndarray,
@@ -1914,6 +1939,8 @@ class GhostlineRenderer:
     def _draw_alert_indicators(self) -> None:
         """Communicate off-screen or occluded pressure by direction, never exact hidden state."""
 
+        if self._operations_visibility:
+            return
         threats: list[tuple[np.ndarray, float, str, str]] = []
         for guard in self.sim.level.guards:
             pressure = 1.0 if guard.mode == GuardMode.CHASE else guard.awareness
@@ -1972,16 +1999,17 @@ class GhostlineRenderer:
     def _draw_detection_status(self) -> None:
         """Show exposure as a readable acquire meter, without hidden positions."""
 
+        cameras = self.sim.level.cameras
+        guards = self.sim.level.guards
+        if self._operations_visibility:
+            cameras = [camera for camera in cameras if self._visible_from_player(camera.position)]
+            guards = [guard for guard in guards if self._visible_from_player(guard.position)]
         records: list[tuple[float, str]] = [
-            (camera.awareness, "camera") for camera in self.sim.level.cameras if camera.awareness > 0.01
+            (camera.awareness, "camera") for camera in cameras if camera.awareness > 0.01
         ]
-        records.extend((guard.awareness, "guard") for guard in self.sim.level.guards if guard.awareness > 0.01)
-        chasing = [guard for guard in self.sim.level.guards if guard.mode == GuardMode.CHASE]
-        searching = [
-            guard
-            for guard in self.sim.level.guards
-            if guard.mode in (GuardMode.INVESTIGATE, GuardMode.SEARCH)
-        ]
+        records.extend((guard.awareness, "guard") for guard in guards if guard.awareness > 0.01)
+        chasing = [guard for guard in guards if guard.mode == GuardMode.CHASE]
+        searching = [guard for guard in guards if guard.mode in (GuardMode.INVESTIGATE, GuardMode.SEARCH)]
         if not records and not chasing and not searching and self.security_clear_life <= 0.0:
             return
         pressure, kind = max(records, default=(0.0, "guard"), key=lambda item: item[0])
@@ -2184,8 +2212,8 @@ class GhostlineRenderer:
         self._draw_status_band(hud_small, hud_font)
         self._draw_minimap()
         self._draw_agent_card(lab_stats)
-        if self.tutorial_hints and self.sim.context_hint and self.sim.active_hack_progress <= 0.0:
-            hint = self.sim.context_hint
+        hint = self._player_context_hint() if self.tutorial_hints else ""
+        if hint and self.sim.active_hack_progress <= 0.0:
             width = self.font_small.size(hint)[0] + 16
             rect = pygame.Rect(320 - width // 2, 336, width, 18)
             plate = pygame.Surface(rect.size, pygame.SRCALPHA)
@@ -2367,8 +2395,7 @@ class GhostlineRenderer:
         objective_y = 225
         if self.sim.active_hack_progress > 0.0:
             self._bar(226, objective_y, 188, 8, self.sim.active_hack_progress, AMBER, "LINKING")
-        elif self.tutorial_hints and self.sim.context_hint:
-            hint = self.sim.context_hint
+        elif self.tutorial_hints and (hint := self._player_context_hint()):
             width = min(310, self.font_small.size(hint)[0] + 16)
             x = 320 - width // 2
             pygame.draw.rect(self.logical, (6, 12, 17), (x, objective_y - 4, width, 18), border_radius=3)

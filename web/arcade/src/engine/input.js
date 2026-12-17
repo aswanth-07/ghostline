@@ -3,8 +3,9 @@
 // controls — only pausing while a modal dialog or text/select control has focus.
 
 const GAME_KEYS = new Set([
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyT', 'KeyV', 'KeyO', 'KeyG', 'KeyI', 'KeyR', 'KeyM', 'KeyF', 'KeyP', 'Escape',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyB', 'KeyX',
+  'BracketLeft', 'BracketRight', 'PageUp', 'PageDown', 'KeyE', 'KeyT', 'KeyV', 'KeyO', 'KeyG', 'KeyI', 'KeyR', 'KeyM', 'KeyF', 'KeyP', 'Escape',
 ]);
 
 function isEditableTarget(target) {
@@ -30,13 +31,13 @@ export class Input {
 
     window.addEventListener('keydown', (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
       if (!this.isActive()) return;
-      // Avoid triggering Space/Enter clicks on focused toolbar buttons during play.
-      if ((event.code === 'Space' || event.code === 'ArrowUp' || event.code === 'ArrowDown' || event.code === 'ArrowLeft' || event.code === 'ArrowRight') && document.activeElement instanceof HTMLButtonElement) {
-        document.activeElement.blur();
-      }
-      if (GAME_KEYS.has(event.code)) event.preventDefault();
+      // Leave Tab traversal and button activation native. A click returning
+      // focus to the canvas is handled by the action that owns the transition.
+      if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button, a[href], summary')) return;
+      if (!GAME_KEYS.has(event.code)) return;
+      event.preventDefault();
       if (!event.repeat) this.pressed.push(event.code);
       this.held.add(event.code);
       this.touchMode = false;

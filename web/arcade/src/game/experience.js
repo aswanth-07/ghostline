@@ -1,4 +1,4 @@
-import { TIERS } from '../core/config.js';
+import { GUARD_GRADE, TIERS } from '../core/config.js';
 import { TACTICAL_SPECS } from './tactical.js';
 
 export const SHOWCASE_ID = 'core';
@@ -10,7 +10,7 @@ export function campaign(store, maps) {
 export const RANKS = ['S', 'A', 'B', 'C', 'D'];
 
 export function humanComparison(result, map) {
-  if (!result || result.controller !== 'human' || !result.success || !map.record || result.tactical) return null;
+  if (!result || result.controller !== 'human' || !result.success || !map.record || result.tactical || result.layout === 'ops') return null;
   if (result.seed !== map.seed || result.tier !== map.tier) return null;
   return { referenceSeconds: map.record.seconds, delta: result.durationSeconds - map.record.seconds };
 }
@@ -23,7 +23,8 @@ export function aiRecord(map, tactical) {
 }
 
 // Personal-best storage key: one entry per sector seed and layout.
-export function bestKey(map, tactical) {
+export function bestKey(map, tactical, ops = false) {
+  if (ops) return `${map.tier}:${map.seed}:${map.id === 'random' ? 'ops-1-custom' : 'ops-1'}`;
   return `${map.tier}:${map.seed}:${tactical ? (map.id === 'random' ? 'heist-1-custom' : 'heist-1') : 'v1'}`;
 }
 
@@ -44,9 +45,23 @@ export function threatIntel(tier, tactical) {
   };
 }
 
+// Operations briefings name only roles and planning options in this contract.
+export function opsIntel(level) {
+  const guards = level.guards;
+  const cache = level.terminals.find(t => t.terminalId === level.priorityTerminalId);
+  const sweepers = guards.filter(g => g.grade === GUARD_GRADE.INTERCEPTOR).length;
+  const sentries = guards.filter(g => g.grade === GUARD_GRADE.ELITE).length;
+  return {
+    patrols: guards.length - sweepers - sentries, sweepers, sentries,
+    bypasses: level.bypassDoors?.length || 0, cache: cache?.value ?? null,
+  };
+}
+
 // Tactical ranks use a human sector par. Benchmark keeps its recorded pace.
 export function parSeconds(result, map, tactical) {
   if (tactical) return TACTICAL_SPECS[result.tier].par;
+  // No classic record is a valid par under Operations physics and seeds.
+  if (result.layout === 'ops') return Math.max(10, (result.durationSeconds + result.remainingSeconds) * 0.2);
   const record = aiRecord(map, tactical);
   const sameLayout = record && record.layout === (tactical ? 'tactical' : 'v1');
   if (sameLayout && result.seed === map.seed && result.tier === map.tier) return record.seconds;
@@ -84,13 +99,67 @@ export function missionGoal(sim) {
   return sim.quotaMet ? 'Reach the green extraction relay' : `Link data: ${sim.data} / ${sim.level.quota}`;
 }
 
-export function playHint(sim) {
-  if (sim.quotaMet) return 'Quota secured. Follow the green extraction cue and get out.';
-  if (sim.activeHack !== null) return 'Linking data. Stay inside the amber ring until the download finishes.';
-  if (sim.damageCooldown > 0) return 'You took damage. Move behind a wall and break line of sight.';
-  if (sim.trace > 65) return 'Trace is high. Leave vision cones and break line of sight to recover.';
-  if (sim.level.heist) return 'Hold inside each key ring. The last key sounds the alarm and opens the vault.';
-  return 'Enter an amber terminal ring to link data automatically. Dash is fast, but noisy.';
+// Session-local guidance. These are presentation-only readings of cues the
+// player already sees, never a hint about an unseen guard or its next route.
+export function playHint(sim, { moved = true, touch = false, mapOpened = false, alarm = 0 } = {}) {
+  const h = sim.level.heist;
+  if (!moved) return { label: 'MOVEMENT', text: touch ? 'Drag the stick to move. Walk to stay quiet.' : 'Move with WASD or arrows. Walk to stay quiet.' };
+  if (sim.damageCooldown > 0 || alarm >= 2 || sim.trace > 65) return {
+    label: 'BREAK SIGHT',
+    text: sim.pulseCharges > 0
+      ? 'Turn a corner. Use a pulse if security pins you down.'
+      : 'Turn a corner and leave the last place security saw you.',
+  };
+  if (sim.quotaMet) return { label: 'EXTRACT', text: 'Follow the exit marker to the green pad. Save dash for the last stretch.' };
+  if (sim.activeHack !== null) return {
+    label: 'LINKING',
+    text: 'Stay in the ring to finish. You can step out if spotted; progress holds.',
+  };
+  if (h?.alarmTick != null) return { label: 'VAULT OPEN', text: 'Find the vault marker and stay inside its ring until the download finishes.' };
+  if (h?.exhausted) return { label: 'WINDED', text: 'Release dash. It recharges to 35% before you can sprint again.' };
+  if (alarm === 1) return { label: 'SUSPICION', text: 'Leave the cone quietly. Dashing can give away your position.' };
+  if (!mapOpened) return {
+    label: 'PLAN',
+    text: touch ? 'Tap Map to see the facility and your next objective.' : 'Press Q to check the blueprint and plan a route.',
+  };
+  return h
+    ? { label: 'ACCESS KEYS', text: 'Collect keys in any order. Check the vault route before taking the last key.' }
+    : { label: 'DATA QUOTA', text: 'Stay in an amber ring to download. Move between cones, not through them.' };
+}
+
+export function heistObjectives(sim) {
+  const h = sim.level.heist;
+  if (!h) return null;
+  return {
+    stage: sim.quotaMet ? 2 : h.alarmTick === null ? 0 : 1,
+    linked: h.keys.filter((key) => key.completed).length,
+    total: h.keys.length,
+  };
+}
+
+// A failed run yields one actionable next attempt, chosen from the stage it
+// actually reached. A failed mission is never represented as a new best.
+export function failureBrief(result, sim) {
+  if (result.success) return null;
+  const phase = heistObjectives(sim);
+  const escapedData = result.data >= result.quota;
+  const stalled = escapedData ? 'Extraction'
+    : phase ? (phase.stage === 1 ? 'Vault download' : 'Access keys') : 'Data quota';
+  if (result.failReason === 'contract_expired') {
+    const tip = escapedData ? 'Open the map before the final download and pick the exit route while you still have time.'
+      : phase?.stage === 1 ? 'Plan the vault route before linking the last key so you can move as the alarm starts.'
+      : phase ? 'Pick an order from the map and link the nearest reachable key first.'
+        : 'Pick terminals on the same route on the map before you start moving.';
+    return { stalled, reason: 'Time ran out before extraction.', tip };
+  }
+  if (result.failReason === 'integrity_lost') return {
+    stalled,
+    reason: 'Security depleted your integrity before extraction.',
+    tip: sim.level.pulseCharges > 0 && result.pulseUses === 0
+      ? 'Save a pulse for your first close pursuit and use the opening to turn a corner.'
+      : 'After a hit, take a different corridor. Break sight before trying the same door again.',
+  };
+  return { stalled, reason: 'The mission ended before extraction.', tip: 'Check the replay for where the approach stalled.' };
 }
 
 const EVENTS = {
@@ -107,6 +176,9 @@ const EVENTS = {
   drone_warning: { text: 'Trace critical. A response drone is coming.', tone: 'danger', priority: 6 },
   drone_deployed: { text: 'A response drone has joined the pursuit.', tone: 'danger', priority: 6 },
   lockdown: { text: 'Lockdown. Every sensor in the facility is hunting the runner.', tone: 'danger', priority: 7 },
+  guard_suspect: { text: 'A guard is checking a sound or movement. Stay quiet and out of sight.', tone: 'danger', priority: 3 },
+  guard_radio: { text: 'Radio call. Move on before backup reaches the report.', tone: 'danger', priority: 5 },
+  guard_lost: { text: 'Contact lost. Do not double back into the sweep.', tone: 'data', priority: 3 },
   guard_alerted: { text: 'A guard has eyes on the runner. Break line of sight.', tone: 'danger', priority: 4 },
   guard_searching: { text: 'Contact lost. Guards are sweeping the last known position.', tone: 'danger', priority: 3 },
   guard_investigating: { text: 'A guard heard something and is moving to check it.', tone: 'danger', priority: 2 },

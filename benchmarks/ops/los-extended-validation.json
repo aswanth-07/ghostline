@@ -1,0 +1,472 @@
+{
+  "environment": "GhostlineOps-v0",
+  "ops_fingerprint": "bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2",
+  "classic_fingerprint": "521c449a8bd9a540977a918f5b094dd3aeff44cc579a55f75e22a74bab20e129",
+  "split": "validation",
+  "offset": 600,
+  "decision_cap": null,
+  "baseline_sha256": "76baa30af55cdaa2e71bb6ba06672bd9203455552358017505685827240b2e47",
+  "baseline_runtime": "pytorch CPU",
+  "candidate_pytorch_sha256": "f46468252728118f1d4388d681e53254b2f1ca14ac40781eac92cc739c095f44",
+  "reused_transfer_report_sha256": "f00f64fb5827e3a8a77442b4626a542636d20880a0e83c2b16a17da3ddfa2e5b",
+  "latency_note": "Host timing only; candidate uses PyTorch; never compare runtimes as a policy result",
+  "clean_extraction_definition": "successful extraction with zero damage and zero detections",
+  "tiers": {
+    "5": {
+      "transfer": {
+        "completed": 6,
+        "capped": 0,
+        "successes": 6,
+        "clean_extractions": 2,
+        "wilson_95": [
+          0.6096657120978346,
+          1
+        ],
+        "mean_damage": 0,
+        "median_max_trace": 59.913333333333334
+      },
+      "candidate": {
+        "completed": 6,
+        "capped": 0,
+        "successes": 6,
+        "clean_extractions": 1,
+        "wilson_95": [
+          0.6096657120978346,
+          1
+        ],
+        "mean_damage": 0,
+        "median_max_trace": 59.913333333333334
+      },
+      "candidate_vs_transfer": {
+        "paired": 6,
+        "candidate_only_success": 0,
+        "transfer_only_success": 0,
+        "candidate_only_clean_extraction": 0,
+        "transfer_only_clean_extraction": 1,
+        "success_rate_delta": 0.0,
+        "mcnemar_exact_two_sided_p": 1.0
+      }
+    },
+    "6": {
+      "transfer": {
+        "completed": 6,
+        "capped": 0,
+        "successes": 6,
+        "clean_extractions": 1,
+        "wilson_95": [
+          0.6096657120978346,
+          1
+        ],
+        "mean_damage": 0,
+        "median_max_trace": 76.4916666666667
+      },
+      "candidate": {
+        "completed": 6,
+        "capped": 0,
+        "successes": 6,
+        "clean_extractions": 1,
+        "wilson_95": [
+          0.6096657120978346,
+          1
+        ],
+        "mean_damage": 0,
+        "median_max_trace": 59.913333333333334
+      },
+      "candidate_vs_transfer": {
+        "paired": 6,
+        "candidate_only_success": 0,
+        "transfer_only_success": 0,
+        "candidate_only_clean_extraction": 0,
+        "transfer_only_clean_extraction": 0,
+        "success_rate_delta": 0.0,
+        "mcnemar_exact_two_sided_p": 1.0
+      }
+    }
+  },
+  "episodes": [
+    {
+      "tier": 5,
+      "seed": 13400600,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 23.783333333333335,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 238,
+        "action_sha256": "e2350ff8a158283078df571923c5393b207e917b78f64865f82897afd0f67b53",
+        "median_policy_latency_ms": 2.574712000011914
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 23.3,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 2,
+        "data": 7,
+        "quota": 7,
+        "decisions": 233,
+        "action_sha256": "74a1e0c0e4812be6c09ea8cc130f215d331a9dfa4477a2093f10d1a1dedff934",
+        "median_policy_latency_ms": 2.6177770000685996
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400601,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 21.716666666666665,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 218,
+        "action_sha256": "35eeb733f3eb69f49416716a970c7d6178789da993b1f79f452180ae1df09ae4",
+        "median_policy_latency_ms": 2.5859935000198675
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 21.766666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 2,
+        "data": 7,
+        "quota": 7,
+        "decisions": 218,
+        "action_sha256": "340dabdc85bd2901c38a714227af1695d14ea5927b4e57a0eb74b8f396599c07",
+        "median_policy_latency_ms": 2.5756625000212807
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400602,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 24.066666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 241,
+        "action_sha256": "9308fcabf5b7bdb5a19ca767b7d7e6b9bfbe267310736916be72cff2125f016b",
+        "median_policy_latency_ms": 2.6379669999414546
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 24.583333333333332,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 246,
+        "action_sha256": "fbdc7461d0ce67d7a6b3fa6afe134d49a7a348896ec029f14617995cd520cb87",
+        "median_policy_latency_ms": 2.6059849999455764
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400603,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.116666666666667,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 9,
+        "quota": 7,
+        "decisions": 262,
+        "action_sha256": "a66f325246e2a79a8b1918c055f86d153a3e10dcb62c0edc933863da55c1587a",
+        "median_policy_latency_ms": 2.1689984999966327
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.0,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 9,
+        "quota": 7,
+        "decisions": 260,
+        "action_sha256": "abcdbbe483bcd43f6867775d43914dc08a20da7273eca2c2baddbc4835a9a866",
+        "median_policy_latency_ms": 2.639448499962782
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400604,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 28.466666666666665,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 7,
+        "quota": 7,
+        "decisions": 285,
+        "action_sha256": "fd01473c8fef8cb1816f03740612f19516a01a56439199c9e2543b1b916e840b",
+        "median_policy_latency_ms": 2.824016999966261
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 29.3,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 7,
+        "quota": 7,
+        "decisions": 293,
+        "action_sha256": "45a3fff1cd8c82fd75b3836822e1b8cf8dbc726ee0cc229ad67b8d35609882c3",
+        "median_policy_latency_ms": 2.495958999816139
+      }
+    },
+    {
+      "tier": 5,
+      "seed": 13400605,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 28.366666666666667,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 3,
+        "data": 7,
+        "quota": 7,
+        "decisions": 284,
+        "action_sha256": "718592549a99892053370b3c29c4795ab9f9c092954e271be8ba53761016baf6",
+        "median_policy_latency_ms": 2.6091975000213097
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 28.283333333333335,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 3,
+        "data": 7,
+        "quota": 7,
+        "decisions": 283,
+        "action_sha256": "09f42b723ce8473cfe1ff8b69794f39b0820300367626d2aad818d7553087bf5",
+        "median_policy_latency_ms": 2.5165550000565418
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500600,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 30.3,
+        "max_trace": 100.0,
+        "damage": 0,
+        "detections": 4,
+        "data": 10,
+        "quota": 8,
+        "decisions": 303,
+        "action_sha256": "57595e08e3723d85c74d59b6f78783a8aaaec80047f0b76fd0ec7492d5bc50b9",
+        "median_policy_latency_ms": 2.6942729999746007
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 29.7,
+        "max_trace": 89.23000000000019,
+        "damage": 0,
+        "detections": 5,
+        "data": 10,
+        "quota": 8,
+        "decisions": 297,
+        "action_sha256": "b3fac7d961467f8a5decb6de7d6a8d27315db89cae140b3cae88edc4ecde4ca6",
+        "median_policy_latency_ms": 2.8111299998272443
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500601,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.066666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 10,
+        "quota": 8,
+        "decisions": 261,
+        "action_sha256": "0268a900a9dbac703d98cc0359e7ac62545d2dc96e535548424ca31443316631",
+        "median_policy_latency_ms": 2.876706000051854
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 25.933333333333334,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 0,
+        "data": 10,
+        "quota": 8,
+        "decisions": 260,
+        "action_sha256": "7e40beeb4c8cd89d859f3038128c41d32f05cdab404c8359af2dc4d485565175",
+        "median_policy_latency_ms": 2.831828499893163
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500602,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 20.616666666666667,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 2,
+        "data": 10,
+        "quota": 8,
+        "decisions": 207,
+        "action_sha256": "1d9fb6735535c7b3a775c56d7daccb6dee39197ccde5c8b5f6f3ce5422858d7d",
+        "median_policy_latency_ms": 3.4462779999557824
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 20.766666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 2,
+        "data": 10,
+        "quota": 8,
+        "decisions": 208,
+        "action_sha256": "91c30c2a96ed4b09b73df113e6d4be6b61c1fccf004e7a42ab2effe7c61fdbd1",
+        "median_policy_latency_ms": 2.9222105000599186
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500603,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 22.066666666666666,
+        "max_trace": 85.75833333333354,
+        "damage": 0,
+        "detections": 3,
+        "data": 9,
+        "quota": 8,
+        "decisions": 221,
+        "action_sha256": "a6e834b69c6614d4cbc64af4d8c327ea69013a41f97886cb535124d70785b464",
+        "median_policy_latency_ms": 2.916652000067188
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 21.916666666666668,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 2,
+        "data": 9,
+        "quota": 8,
+        "decisions": 220,
+        "action_sha256": "f8c8bfa970c10aa23f484b946f4872d8f330fce5c73ef0a58b5516fa84c22824",
+        "median_policy_latency_ms": 2.863808500023879
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500604,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 33.4,
+        "max_trace": 84.0550000000001,
+        "damage": 0,
+        "detections": 4,
+        "data": 10,
+        "quota": 8,
+        "decisions": 334,
+        "action_sha256": "1d99bd61a9ab5a09b4873d029f43b67979c4a3c2c5167add29116f8b4259fd3c",
+        "median_policy_latency_ms": 2.9758079999737674
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 32.4,
+        "max_trace": 68.73999999999992,
+        "damage": 0,
+        "detections": 4,
+        "data": 10,
+        "quota": 8,
+        "decisions": 324,
+        "action_sha256": "bd0b57fb794d20df874edb42a2538fb3aa2d56ad5f12c1807a195722fc07750a",
+        "median_policy_latency_ms": 2.820138500055691
+      }
+    },
+    {
+      "tier": 6,
+      "seed": 13500605,
+      "transfer": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.566666666666666,
+        "max_trace": 68.9283333333333,
+        "damage": 0,
+        "detections": 2,
+        "data": 8,
+        "quota": 8,
+        "decisions": 266,
+        "action_sha256": "f0ad56b9af82b2e4ef1ee26895a285d8277e36bbb4c6586f1c9e14045210b7e1",
+        "median_policy_latency_ms": 2.6436480000029405
+      },
+      "candidate": {
+        "completed": true,
+        "success": true,
+        "failure_reason": "none",
+        "duration_seconds": 26.266666666666666,
+        "max_trace": 59.913333333333334,
+        "damage": 0,
+        "detections": 1,
+        "data": 8,
+        "quota": 8,
+        "decisions": 263,
+        "action_sha256": "227cc9b53f850901a300cc60365cbc44ac2a3dbb96695254a581b25c2e5ba02a",
+        "median_policy_latency_ms": 2.8577499999755673
+      }
+    }
+  ]
+}

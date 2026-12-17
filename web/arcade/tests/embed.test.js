@@ -34,3 +34,9 @@ test('invalid completed-run contracts cannot reach the parent', () => {
   const valid = { controller: 'human', tier: 1, seed: 42, durationSeconds: 15 };
   for (const result of [null, { ...valid, controller: 'unknown' }, { ...valid, tier: 7 }, { ...valid, seed: -1 }, { ...valid, durationSeconds: NaN }]) assert.equal(runCompleteMessage(result), null);
 });
+
+test('the legacy embed wire format cannot mislabel an Operations run', () => {
+  assert.equal(runCompleteMessage({
+    controller: 'human', tier: 3, seed: 1016006, durationSeconds: 30, success: true, layout: 'ops',
+  }), null);
+});

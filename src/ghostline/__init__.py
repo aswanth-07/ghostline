@@ -13,6 +13,8 @@ def register_env() -> None:
 
     if "GhostlineEnv-v1" not in gym.registry:
         gym.register("GhostlineEnv-v1", entry_point="ghostline.env_v1:PublishedGhostlineEnvV1")
+    if "GhostlineOps-v0" not in gym.registry:
+        gym.register("GhostlineOps-v0", entry_point="ghostline.ops_env:GhostlineOpsEnv")
     if "GhostlineLegacyEnv-v0" not in gym.registry:
         gym.register("GhostlineLegacyEnv-v0", entry_point="ghostline.env:GhostlineEnvV1")
 

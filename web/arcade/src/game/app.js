@@ -22,6 +22,7 @@ export class App {
     this.embed = new EmbedBridge();
     this.query = new URLSearchParams(location.search);
     this.debug = this.query.get('debug') === '1';
+    this.opsAvailable = !this.embed.framed && !this.embed.presentation;
     this.scenes = { title: new TitleScene(this), game: new GameScene(this) };
     this.scene = null;
     this.sceneName = 'title';
@@ -61,11 +62,13 @@ export class App {
 
     const map = mapById(this.query.get('map'));
     const mode = this.query.get('mode');
-    const options = { tactical: this.query.get('layout') !== 'v1' };
+    const ops = this.query.get('layout') === 'ops';
+    const options = { tactical: this.query.get('layout') !== 'v1', ops };
     this.go('title');
     this.embed.markReady(Boolean(globalThis.GHOSTLINE_RELEASE?.manifest?.parameters));
 
-    if (map && (mode === 'play' || mode === 'watch')) this.launch(map, mode, false, options);
+    if (ops && !this.opsAvailable) this.shell.toast('Operations is only available in the standalone game.');
+    else if (map && (mode === 'play' || mode === 'watch' || ops)) this.launch(map, mode, false, options);
     else if (this.query.get('autoplay') === '1') this.launch(MAPS[5], 'watch', false, options);
     else if (this.query.has('level') && this.query.has('seed')) {
       const tier = Math.max(1, Math.min(6, Math.trunc(Number(this.query.get('level'))) || 1));
@@ -94,6 +97,11 @@ export class App {
   launch(map = mapById(SHOWCASE_ID), mode = 'watch', gesture = true, options = {}) {
     if (gesture) this.audio.unlock();
     this.shell.clearRoute();
+    if (options.ops) {
+      if (this.opsAvailable) return this.launchOps(map);
+      this.shell.toast('Operations is only available in the standalone game.');
+      return;
+    }
     const tactical = options.tactical !== undefined ? Boolean(options.tactical) : true;
     if (tactical && map.id === 'random') map = { ...map, theme: MAPS[map.tier - 1].theme };
     this.go('game', { map, mode, tactical });
@@ -101,7 +109,33 @@ export class App {
     else this.shell.focusGame();
   }
 
+  async launchOps(map) {
+    if (!this.opsAvailable) return;
+    const token = ++this.loadToken;
+    // No model on the Operations path. Reuse the module on exact retries,
+    // but never let a late import relaunch a cancelled mission.
+    if (!this.opsSimulation) {
+      this.shell.open('ops-loading');
+      try {
+        const file = globalThis.GHOSTLINE_RELEASE?.opsModule;
+        const url = file ? new URL(file, document.baseURI).href : '../core/ops-simulation.js';
+        const { OpsSimulation } = await import(url);
+        this.opsSimulation = OpsSimulation;
+      } catch (_) {
+        if (this.loadToken === token && this.shell.panel?.type === 'ops-loading') {
+          this.shell.open('ops-loading', { map, failed: true });
+        }
+        return;
+      }
+      if (this.loadToken !== token || this.shell.panel?.type !== 'ops-loading') return;
+    }
+    const sector = map.id === 'random' ? { ...map, theme: MAPS[map.tier - 1].theme } : map;
+    this.go('game', { map: sector, mode: 'play', ops: this.opsSimulation });
+    this.shell.focusGame();
+  }
+
   loadPolicy(takeover = false) {
+    if (this.scene?.ops) return;
     const scene = this.scene;
     const session = scene.session;
     const token = ++this.loadToken;

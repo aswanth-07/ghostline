@@ -36,7 +36,7 @@ const hash = (data) => createHash('sha256').update(data).digest('hex');
 const IMPORT = /^import\s*\{([^}]*)\}\s*from\s*'([^']+)';?\s*$/gm;
 const EXPORT_DECL = /^export\s+(async\s+function|function\*?|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;
 
-function link(entry, { stubs = new Map() } = {}) {
+function link(entry, { stubs = new Map(), module = false } = {}) {
   const modules = new Map();
   const order = [];
   const visit = (file, stack = []) => {
@@ -73,6 +73,10 @@ function link(entry, { stubs = new Map() } = {}) {
     const body = source.replace(IMPORT, '').replace(/^export\s+(?=(async\s+function|function|class|const|let)\s)/gm, '');
     return `// ${relative(HERE, file).replaceAll('\\', '/')}\nconst ${id} = (() => {\n${header}\n${body}\nreturn { ${exports.join(', ')} };\n})();`;
   });
+  if (module) {
+    const main = modules.get(entry);
+    return `${chunks.join('\n')}\nexport const { ${main.exports.join(', ')} } = ${main.id};\n`;
+  }
   return `(() => {\n'use strict';\n${chunks.join('\n')}\n})();\n`;
 }
 
@@ -237,7 +241,6 @@ function build() {
   const atlasSpecs = [
     ['env', join(REPO, 'assets', 'visual', 'ghostline-environment-atlas-v1.png')],
     ['chars', join(REPO, 'assets', 'visual', 'ghostline-character-security-atlas-v1.png')],
-    ['diag', join(REPO, 'assets', 'visual', 'ghostline-diagonal-locomotion-v2.png')],
   ];
   const atlases = {};
   let atlasBytes = 0;
@@ -260,12 +263,23 @@ function build() {
   const policyRuntimeName = `policy-runtime.${hash(policyRuntimeCode).slice(0, 12)}.js`;
   writeFileSync(join(OUT, policyRuntimeName), policyRuntimeCode);
 
-  const workerCode = compact(`globalThis.GHOSTLINE_WORKER_MANIFEST=${manifestJson};\n${link(join(HERE, 'src', 'game', 'worker.js'))}`);
+  const opsGeneration = join(HERE, 'src', 'core', 'ops-generation.js');
+  const classicStubs = new Map([
+    [opsGeneration, '({stageOpsLayout(){throw new Error("Operations is not part of the classic bundle");}})'],
+  ]);
+  const workerCode = compact(`globalThis.GHOSTLINE_WORKER_MANIFEST=${manifestJson};\n${link(join(HERE, 'src', 'game', 'worker.js'), { stubs: classicStubs })}`);
   new Script(workerCode, { filename: 'worker.js' });
   const workerName = `worker.${hash(workerCode).slice(0, 12)}.js`;
   writeFileSync(join(OUT, workerName), workerCode);
 
+  // Operations needs its own mechanics, but classic users should not have
+  // to fetch or parse them. Keep this chunk out of the initial interface cap.
+  const opsCode = compact(link(join(HERE, 'src', 'core', 'ops-simulation.js'), { module: true }));
+  const opsModule = `ops.${hash(opsCode).slice(0, 12)}.js`;
+  writeFileSync(join(OUT, opsModule), opsCode);
+
   const release = {
+    opsModule,
     weights: weightsName,
     weightsBytes: weights.length,
     worker: workerName,
@@ -276,6 +290,7 @@ function build() {
     manifest: { parameters: manifest.parameters, fingerprint: manifest.fingerprint },
   };
   const appStubs = new Map([
+    ...classicStubs,
     [policyFile, '({PolicyNetwork:function(...a){return new globalThis.GHOSTLINE_POLICY_NETWORK(...a);}})'],
   ]);
   const appCode = compact(`globalThis.GHOSTLINE_RELEASE = ${JSON.stringify(release)};\n${link(join(HERE, 'src', 'game', 'main.js'), { stubs: appStubs })}`);
@@ -334,6 +349,7 @@ function build() {
   const report = {
     app: { file: appName, bytes: appCode.length, gzip: gzipSync(appCode).length },
     worker: { file: workerName, bytes: workerCode.length, gzip: gzipSync(workerCode).length },
+    ops: { file: opsModule, bytes: Buffer.byteLength(opsCode), gzip: gzipSync(opsCode).length },
     html: { bytes: html.length, gzip: gzipSync(html).length },
     weights: { file: weightsName, bytes: weights.length, parameters: manifest.parameters },
     css: { file: cssName, bytes: css.length, gzip: gzipSync(css).length },

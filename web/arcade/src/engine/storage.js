@@ -7,6 +7,7 @@ const RANK_ORDER = 'SABCD';
 const DEFAULTS = {
   settings: {
     sound: true,
+    fieldCoach: true,
     sfx: 0.65,
     music: 0.25,
     shake: true,

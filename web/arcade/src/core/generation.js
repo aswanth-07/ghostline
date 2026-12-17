@@ -8,6 +8,7 @@ import {
 } from './config.js';
 import { f32, floorDiv, hypot, pyMod } from './pymath.js';
 import { Generator, SeedSequence } from './pcg64.js';
+import { stageOpsLayout } from './ops-generation.js';
 
 export const ROOM_ROLES = ['office', 'lounge', 'lab', 'server', 'security', 'vault', 'utility', 'corridor'];
 const MODULAR_PROP_KINDS = new Set(['server', 'locker']);
@@ -243,12 +244,17 @@ function maxBy(items, score) {
   return best;
 }
 
+const opsGeometry = { blockedTiles, roomAtTile, tileCenter, walkable, worldToTile };
+
 export class LevelGenerator {
-  generate(seed, tier) {
+  generate(seed, tier, ruleset = 'classic') {
+    if (ruleset !== 'classic' && ruleset !== 'ops') throw new RangeError(`unknown Ghostline ruleset: ${ruleset}`);
     if (!TIERS[tier]) throw new RangeError(`tier must be 1..6, got ${tier}`);
     for (let attempt = 0; attempt < 32; attempt++) {
       const attemptSeed = new SeedSequence([seed, tier, attempt]).generateState32(1)[0];
-      const level = this.build(seed, tier, new Generator(attemptSeed));
+      const rng = new Generator(attemptSeed);
+      const level = this.build(seed, tier, rng);
+      if (ruleset === 'ops' && !stageOpsLayout(level, rng, this, opsGeometry)) continue;
       if (this.validate(level)) {
         level.attempt = attempt;
         return level;
