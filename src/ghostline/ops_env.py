@@ -23,7 +23,15 @@ from ghostline.types import Tile
 
 OPS_ENVIRONMENT_ID = "GhostlineOps-v0"
 OPS_RULESET = "ops"
-OPS_EXTRA_SOURCE = ("ops_env.py", "ops_simulation.py", "ops_generation.py")
+# Runtime mechanics only. Add imported layout/encounter helpers and any
+# mechanics data here; do not add training, reporting or presentation files.
+OPS_EXTRA_SOURCE = (
+    "ops_env.py",
+    "ops_simulation.py",
+    "ops_generation.py",
+    "ops_encounters.py",
+)
+OPS_FINGERPRINT_SCHEMA = b"ghostline-ops-source-contract-v2"
 _LOCAL_OFFSETS = np.arange(LOCAL_GRID_SIZE) - LOCAL_GRID_SIZE // 2
 _RAY_DIRECTIONS = np.stack([angle_vector(float(a)) for a in np.linspace(0, math.tau, RAY_COUNT, endpoint=False)])
 _RAY_DISTANCES = np.arange(1, 41, dtype=np.float32) * 8
@@ -31,15 +39,16 @@ _RAY_OFFSETS = _RAY_DIRECTIONS[:, None, :] * _RAY_DISTANCES[None, :, None]
 _RAY_FRACTIONS = _RAY_DISTANCES / PLAYER_PERCEPTION_DISTANCE
 
 
-def ops_environment_fingerprint() -> str:
-    """Bind learned artifacts to both inherited mechanics and Ops source."""
-    package = Path(__file__).resolve().parent
-    digest = hashlib.sha256(OPS_ENVIRONMENT_ID.encode())
+def ops_environment_fingerprint(package: Path | None = None) -> str:
+    """Bind learned artifacts to inherited mechanics and all Ops runtime inputs."""
+    package = package or Path(__file__).resolve().parent
+    digest = hashlib.sha256(OPS_FINGERPRINT_SCHEMA + b"\0" + OPS_ENVIRONMENT_ID.encode())
     digest.update(bytes.fromhex(environment_fingerprint(package)))
     for name in OPS_EXTRA_SOURCE:
-        digest.update(name.encode())
-        source = (package / name).read_bytes()
-        digest.update(source.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+        source = (package / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        digest.update(b"\0" + name.encode() + b"\0")
+        digest.update(len(source).to_bytes(8, "big"))
+        digest.update(source)
     return digest.hexdigest()
 
 

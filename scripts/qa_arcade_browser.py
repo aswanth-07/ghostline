@@ -57,17 +57,18 @@ def snapshot(page: Page | Frame) -> dict[str, object]:
             player: Array.from(sim.player), ticks: sim.elapsedTicks,
             tactical: Boolean(scene.tactical), heist: Boolean(sim.level.heist),
             controller: session.controller, ruleset: sim.ruleset ?? null,
+            family: sim.level.layoutArchetype ?? null,
         };
     }""")
 
 
-def start_briefing(page: Page | Frame, *, touch: bool = False) -> None:
+def start_briefing(page: Page | Frame, *, touch: bool = False, preview_map: bool = True) -> None:
     briefing = page.locator(".briefing")
     briefing.wait_for()
     begin = briefing.locator("button[data-action=brief-go]")
     if begin.count():
         preview = briefing.get_by_role("button", name="Preview map")
-        if preview.count() and not touch:
+        if preview_map and preview.count() and not touch:
             preview.focus()
             preview.press("Enter")
             page.wait_for_function("ghostline.shell.panel?.type === 'map'")
@@ -137,7 +138,7 @@ def verify_keyboard(page: Page, map_key: str) -> float:
     page.keyboard.press("r")
     page.wait_for_function("ghostline.scene.session !== window.qaPreviousSession")
     restarted = snapshot(page)
-    for key in ("seed", "tier", "floor", "tactical", "ruleset"):
+    for key in ("seed", "tier", "floor", "tactical", "ruleset", "family"):
         assert restarted[key] == initial[key], f"retry changed {key}"
     assert restarted["ticks"] < 90, restarted
     assert math.dist(restarted["player"], page.evaluate("Array.from(ghostline.scene.session.sim.level.spawn)")) < 1
@@ -268,15 +269,19 @@ def ops_title_launch(browser: Browser, origin: str) -> dict:
         return {"tier": started["tier"], "seed": started["seed"], "lazyOps": True}
 
 
-def ops_record_isolation(browser: Browser, origin: str, ops_layout: str) -> dict:
+def ops_record_isolation(browser: Browser, origin: str, ops_layout: str, version: int = 1) -> dict:
     with browser.new_context(viewport={"width": 1240, "height": 800}, reduced_motion="reduce") as context:
         requests, errors = instrument(context, origin)
         page = context.new_page()
         # An isolated QA storage profile on the loopback origin.
-        page.add_init_script("""(() => localStorage.setItem('ghostline.studio.v2', JSON.stringify({
-            best: {'2:1171:v1': {seconds: 45, score: 1000, rank: 'B'},
-                   '2:1171:heist-1-custom': {seconds: 57, score: 1120, rank: 'A'}},
-        })))()""")
+        preset = {
+            '2:1171:v1': {"seconds": 45, "score": 1000, "rank": "B"},
+            '2:1171:heist-1-custom': {"seconds": 57, "score": 1120, "rank": "A"},
+        }
+        if version > 1:
+            preset['2:1171:ops-1-custom'] = {"seconds": 63, "score": 804, "rank": "C"}
+        saved = json.dumps({"best": preset})
+        page.add_init_script(f"localStorage.setItem('ghostline.studio.v2', {json.dumps(saved)})")
         query = urlencode({"level": 2, "seed": 1171, "mode": "play", "layout": ops_layout})
         page.goto(f"{origin}/?{query}", wait_until="domcontentloaded")
         page.wait_for_function("ghostline.scene?.session?.sim?.ruleset === 'ops'")
@@ -292,12 +297,41 @@ def ops_record_isolation(browser: Browser, origin: str, ops_layout: str) -> dict
         assert page.locator(".sheet-results").get_attribute("data-success") == "true"
         assert page.locator(".sheet-results").get_by_text("Operations", exact=False).count()
         best = page.evaluate("JSON.parse(localStorage.getItem('ghostline.studio.v2')).best")
-        assert best['2:1171:v1'] == {"seconds": 45, "score": 1000, "rank": "B"}, best
-        assert best['2:1171:heist-1-custom'] == {"seconds": 57, "score": 1120, "rank": "A"}, best
-        assert '2:1171:ops-1-custom' in best, best
+        assert all(best.get(key) == value for key, value in preset.items()), best
+        assert f'2:1171:ops-{version}-custom' in best, best
         check_policy_lazy(requests)
         assert not errors, errors
         return {"keys": sorted(best), "oldRecordsPreserved": True}
+
+
+def layout_wave(browser: Browser, origin: str, ops_layout: str, output: Path) -> dict:
+    checked = {}
+    for seed in (35, 179):
+        with browser.new_context(viewport={"width": 1280, "height": 800}, reduced_motion="reduce") as context:
+            requests, errors = instrument(context, origin)
+            page = context.new_page()
+            query = urlencode({"level": 6, "seed": seed, "mode": "play", "layout": ops_layout})
+            page.goto(f"{origin}/?{query}", wait_until="domcontentloaded")
+            page.wait_for_function("ghostline.scene?.session?.sim?.ruleset === 'ops'")
+            state = snapshot(page)
+            family = state["family"]
+            assert family in ("circuit", "switchback", "hub"), state
+            briefing = page.locator(".briefing")
+            assert briefing.get_by_text(family.capitalize()+".", exact=True).is_visible()
+            briefing.get_by_role("button", name="Preview map").click()
+            page.wait_for_function("ghostline.shell.panel?.type === 'map'")
+            assert snapshot(page)["ticks"] == 0
+            assert page.locator(".sheet-map").get_by_text(family.capitalize(), exact=False).first.is_visible()
+            page.screenshot(path=output / f"ops-blueprint-{seed}.png")
+            page.locator(".sheet-map [data-action=close-panel]").click()
+            start_briefing(page, preview_map=False)
+            assert verify_keyboard(page, "q") > 8
+            checked[str(seed)] = {"family": family, "floor": state["floor"]}
+            assert not errors, errors
+            check_policy_lazy(requests)
+    assert len({r["family"] for r in checked.values()}) == 2, checked
+    assert len({r["floor"] for r in checked.values()}) == 2, checked
+    return checked
 
 
 def framed_result(browser: Browser, origin: str, layout: str) -> dict:
@@ -353,6 +387,7 @@ def main() -> None:
     parser.add_argument("--build", type=Path, default=Path(".web-build/arcade"))
     parser.add_argument("--chromium", help="explicit executable; otherwise use Playwright's Chromium")
     parser.add_argument("--ops-layout", help="opt in to the Ops launch/iframe checks using its layout ID")
+    parser.add_argument("--ops-record-version", type=int, default=1)
     parser.add_argument("--output", type=Path, default=Path("artifacts/qa-browser"))
     args = parser.parse_args()
     build = args.build.resolve()
@@ -376,7 +411,9 @@ def main() -> None:
                     }
                     if args.ops_layout:
                         result["ops_title"] = ops_title_launch(browser, origin)
-                        result["ops_record_isolation"] = ops_record_isolation(browser, origin, args.ops_layout)
+                        result["ops_record_isolation"] = ops_record_isolation(browser, origin, args.ops_layout, args.ops_record_version)
+                        if args.ops_record_version > 1:
+                            result["map_wave"] = layout_wave(browser, origin, args.ops_layout, args.output)
                         result["touch_ops"] = touch_interaction(browser, origin, args.output, args.ops_layout)
                         result["embed_ops"] = framed_result(browser, origin, args.ops_layout)
         finally:

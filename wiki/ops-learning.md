@@ -7,6 +7,15 @@ old episode distribution. Existing weights are a zero-shot transfer baseline,
 not an Ops release model. Neither its checkpoint nor any published benchmark
 ledger is overwritten by these commands.
 
+The current procedural map/encounter wave is a new source contract.
+[The previous LOS results](../benchmarks/ops/README.md) are archived under their
+old fingerprint and cannot clear a policy for the new maps. The trainer,
+benchmark and exporter all bind artifacts to the latest environment
+fingerprint; previous Ops weights and cached transfer rows are rejected on a
+mismatch. The Classic policy remains available as an explicitly frozen
+zero-shot baseline, not as a promoted current Ops policy. See the
+[map-overhaul compatibility smoke test](../benchmarks/ops/map-overhaul-smoke.md).
+
 Ops exposes current guard, camera and drone data only when the actor is
 within player vision range and unobstructed. The entity rows, grid and ray
 danger all use this same set. There are no audible or stale-location tensor

@@ -62,7 +62,7 @@ export class App {
 
     const map = mapById(this.query.get('map'));
     const mode = this.query.get('mode');
-    const ops = this.query.get('layout') === 'ops';
+    const ops = ['ops', 'ops-2'].includes(this.query.get('layout'));
     const options = { tactical: this.query.get('layout') !== 'v1', ops };
     this.go('title');
     this.embed.markReady(Boolean(globalThis.GHOSTLINE_RELEASE?.manifest?.parameters));

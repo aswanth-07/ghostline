@@ -7,8 +7,9 @@ from dataclasses import dataclass, fields
 import numpy as np
 
 from ghostline.config import ROOM_HEIGHT_TILES, ROOM_WIDTH_TILES, TIERS
-from ghostline.generation import LevelGenerator, tile_center, world_to_tile
-from ghostline.types import Door, GeneratedLevel, GuardGrade, Tile
+from ghostline.generation import MIN_GRAPH_LOOPS, LevelGenerator, world_to_tile
+from ghostline.ops_encounters import stage_ops_encounters
+from ghostline.types import Door, GeneratedLevel, Tile
 
 
 @dataclass
@@ -18,18 +19,15 @@ class OpsGeneratedLevel(GeneratedLevel):
     bypass_doors: tuple[tuple[int, int], ...] = ()
     priority_terminal_id: int | None = None
     attempt: int = 0
+    layout_archetype: str = "circuit"
+    layout_axis: str = "horizontal"
+    baffle_tiles: tuple[tuple[int, int], ...] = ()
 
+
+LAYOUT_ARCHETYPES = ("circuit", "switchback", "hub")
+LAYOUT_DOMAIN = 0x4F50534D  # "OPSM": an independent RNG stream for the map identity.
 
 _SPECIALIST = frozenset(("security", "server", "vault"))
-# Adding roles and route coverage, not increasing actor speeds or health.
-_ROLES = {
-    1: (0, 0),
-    2: (0, 0),
-    3: (1, 0),
-    4: (1, 1),
-    5: (1, 1),
-    6: (2, 1),
-}
 
 
 def _distances(
@@ -74,6 +72,10 @@ class OpsLevelGenerator(LevelGenerator):
             raise ValueError(f"unknown Ghostline ruleset: {ruleset}")
         if tier not in TIERS:
             raise ValueError(f"tier must be 1..6, got {tier}")
+        layout_seed = int(np.random.SeedSequence([seed, tier, LAYOUT_DOMAIN]).generate_state(1)[0])
+        layout_rng = np.random.default_rng(layout_seed)
+        archetype = LAYOUT_ARCHETYPES[int(layout_rng.integers(0, len(LAYOUT_ARCHETYPES)))]
+        axis = "vertical" if layout_rng.integers(0, 2) else "horizontal"
         for attempt in range(32):
             attempt_seed = int(np.random.SeedSequence([seed, tier, attempt]).generate_state(1)[0])
             rng = np.random.default_rng(attempt_seed)
@@ -85,36 +87,111 @@ class OpsLevelGenerator(LevelGenerator):
                 **{field.name: getattr(classic, field.name) for field in fields(GeneratedLevel)},
                 doctrine=doctrine,
                 attempt=attempt,
+                layout_archetype=archetype,
+                layout_axis=axis,
             )
             blocked = _blocked(level)
-            if tier > 1 and not self._open_bypasses(level, blocked):
+            if not self._stage_topology(level, blocked, rng):
+                continue
+            if not self._stage_baffles(level, blocked, rng):
                 continue
             self._stage_objectives(level)
-            self._stage_guards(level, blocked)
+            if not stage_ops_encounters(level, blocked, rng, self):
+                continue
             if self.validate(level) and self._validate_routes(level, blocked):
                 return level
         raise RuntimeError(f"could not generate a valid ops tier {tier} level for seed {seed}")
 
-    def _open_bypasses(self, level: OpsGeneratedLevel, blocked: set[tuple[int, int]]) -> bool:
-        """Bypass each door whose loss would otherwise block exfil completely."""
+    def _stage_topology(
+        self, level: OpsGeneratedLevel, blocked: set[tuple[int, int]], rng: np.random.Generator
+    ) -> bool:
+        """Draw real door junctions, touring routes and short cuts on authored rooms."""
         by_coords = {(r.column, r.row): r for r in level.rooms}
-        security = [world_to_tile(u.position) for u in [*level.guards, *level.cameras]]
-        candidates = []
+        max_col, max_row = max(c for c, _ in by_coords), max(r for _, r in by_coords)
+        security = [world_to_tile(camera.position) for camera in level.cameras]
+        horizontal = level.layout_axis == "horizontal"
+        handed = int(rng.integers(0, 2))
+        transverse_end = max_row if horizontal else max_col
+        longitudinal_end = max_col if horizontal else max_row
+        center = (transverse_end + handed) // 2
+        midpoint = (longitudinal_end + handed) // 2
+
+        ranked: list[tuple[int, int, Door]] = []
         for room in level.rooms:
-            for col, row, tile in (
-                (room.column + 1, room.row, (room.x + ROOM_WIDTH_TILES, room.y + ROOM_HEIGHT_TILES // 2)),
-                (room.column, room.row + 1, (room.x + ROOM_WIDTH_TILES // 2, room.y + ROOM_HEIGHT_TILES)),
+            for across_columns, col, row, x, y in (
+                (True, room.column + 1, room.row, room.x + ROOM_WIDTH_TILES, room.y + ROOM_HEIGHT_TILES // 2),
+                (False, room.column, room.row + 1, room.x + ROOM_WIDTH_TILES // 2, room.y + ROOM_HEIGHT_TILES),
             ):
                 neighbour = by_coords.get((col, row))
-                if neighbour is None or level.grid[tile[1], tile[0]] != Tile.WALL:
+                if neighbour is None:
                     continue
-                door = Door(tile, room.room_id, neighbour.room_id)
-                if not all(self._walkable(level.grid, blocked, cell) for cell in _door_approaches(level, door)):
-                    continue
-                if any(abs(tile[0] - x) + abs(tile[1] - y) <= 2 for x, y in security):
-                    continue
-                candidates.append(door)
+                perimeter = room.row in (0, max_row) if across_columns else room.column in (0, max_col)
+                along = across_columns == horizontal
+                long = room.column if horizontal else room.row
+                short = room.row if horizontal else room.column
+                if level.layout_archetype == "circuit":
+                    priority = 5 if perimeter else 1
+                elif level.layout_archetype == "switchback":
+                    # Blend long uninterrupted lanes with staggered end crossings.
+                    turn_at = longitudinal_end if (short + handed) % 2 else 0
+                    priority = 5 if along or long == turn_at else (2 if long in (0, longitudinal_end) else 0)
+                else:
+                    # A high-degree junction with local branches and optional loops.
+                    priority = (5 if short == center else 1) if along else (5 if long == midpoint else 2)
 
+                # Real apertures slide along each shared wall, then fall back
+                # to the centre when a bevel would intersect props or security.
+                offsets = (1, -1, 2, -2)
+                first = int(rng.integers(0, len(offsets)))
+                tie = int(rng.integers(0, 2**31))
+                for delta in (*offsets[first:], *offsets[:first], 0):
+                    tile = (x, y + delta) if across_columns else (x + delta, y)
+                    door = Door(tile, room.room_id, neighbour.room_id)
+                    if any(abs(tile[0] - sx) + abs(tile[1] - sy) <= 2 for sx, sy in security):
+                        continue
+                    if all(self._walkable(level.grid, blocked, cell) for cell in _door_approaches(level, door)):
+                        ranked.append((-priority, tie, door))
+                        break
+
+        ranked.sort(key=lambda entry: (entry[0], entry[1], entry[2].room_a, entry[2].room_b))
+        parents = list(range(len(level.rooms)))
+
+        def root(room: int) -> int:
+            while parents[room] != room:
+                parents[room] = parents[parents[room]]
+                room = parents[room]
+            return room
+
+        tree, optional = [], []
+        for _, _, door in ranked:
+            a, b = root(door.room_a), root(door.room_b)
+            if a != b:
+                tree.append(door)
+                parents[b] = a
+            else:
+                optional.append(door)
+        if len(tree) != len(level.rooms) - 1:
+            return False
+        for door in level.doors:
+            x, y = door.tile
+            level.grid[y, x] = Tile.WALL
+        level.doors = []
+        level.adjacency = {room.room_id: [] for room in level.rooms}
+        loop_target = MIN_GRAPH_LOOPS[level.tier] + int(level.tier >= 3 and level.layout_archetype == "hub")
+        for door in tree + optional[:loop_target]:
+            self._open_door(level, door)
+        return level.tier == 1 or self._open_bypasses(level, optional[loop_target:])
+
+    @staticmethod
+    def _open_door(level: OpsGeneratedLevel, door: Door) -> None:
+        x, y = door.tile
+        level.grid[y, x] = Tile.DOOR
+        level.doors.append(door)
+        level.adjacency[door.room_a].append(door.room_b)
+        level.adjacency[door.room_b].append(door.room_a)
+
+    def _open_bypasses(self, level: OpsGeneratedLevel, candidates: list[Door]) -> bool:
+        """Bypass each door whose loss would otherwise block exfil completely."""
         extraction = len(level.rooms) - 1
         additions = []
         while True:
@@ -127,7 +204,7 @@ class OpsLevelGenerator(LevelGenerator):
                 level.bypass_doors = tuple(additions)
                 return True
             # Add the seam that eliminates the most current single-door cuts.
-            # Authored room order is a deterministic tie-break across platforms.
+            # The same seed-ranked seam order breaks ties in Python and JS.
             def score(door: Door) -> int:
                 return sum((door.room_a in side) != (door.room_b in side) for side in cuts)
 
@@ -137,11 +214,70 @@ class OpsLevelGenerator(LevelGenerator):
             if not score(door):
                 return False
             candidates.remove(door)
-            level.grid[door.tile[1], door.tile[0]] = Tile.DOOR
-            level.doors.append(door)
-            level.adjacency[door.room_a].append(door.room_b)
-            level.adjacency[door.room_b].append(door.room_a)
+            self._open_door(level, door)
             additions.append(door.tile)
+
+    def _stage_baffles(
+        self, level: OpsGeneratedLevel, blocked: set[tuple[int, int]], rng: np.random.Generator
+    ) -> bool:
+        """Create physical cover while preserving every room's walkable component."""
+        if level.tier == 1:
+            return True
+        motifs = {
+            "circuit": ((-1, 0), (0, 0), (1, 0)),
+            "switchback": ((-1, 0), (0, 0), (0, 1)),
+            "hub": ((-1, 0), (0, 0), (1, 0), (0, 1)),
+        }
+        motif = motifs[level.layout_archetype]
+        vertical = level.layout_axis == "vertical"
+        rooms = level.rooms[1:-1].copy()
+        rng.shuffle(rooms)
+        security = [world_to_tile(camera.position) for camera in level.cameras]
+        essential = [
+            *security, world_to_tile(level.spawn), world_to_tile(level.extraction),
+            *(world_to_tile(node.position) for node in level.terminals),
+        ]
+        placed = []
+        budget = level.tier // 2
+        for room in rooms:
+            anchors = [(x, y) for y in (3, 4, 5) for x in (3, 5, 7)]
+            rng.shuffle(anchors)
+            mirrored = -1 if rng.integers(0, 2) else 1
+            walk = {
+                (x, y) for y in range(room.y + 1, room.y + ROOM_HEIGHT_TILES)
+                for x in range(room.x + 1, room.x + ROOM_WIDTH_TILES)
+                if self._walkable(level.grid, blocked, (x, y))
+            }
+            for cx, cy in anchors:
+                walls = [
+                    (room.x + cx + (dy * mirrored if vertical else dx),
+                     room.y + cy + (dx if vertical else dy * mirrored))
+                    for dx, dy in motif
+                ]
+                if any(p not in walk for p in walls):
+                    continue
+                if any(abs(x - tx) + abs(y - ty) <= 1 for x, y in walls for tx, ty in essential):
+                    continue
+                floor = walk.difference(walls)
+                seen = {min(floor)}
+                queue = deque(seen)
+                while queue:
+                    x, y = queue.popleft()
+                    for p in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                        if p in floor and p not in seen:
+                            seen.add(p)
+                            queue.append(p)
+                if len(seen) != len(floor):
+                    continue
+                for x, y in walls:
+                    level.grid[y, x] = Tile.WALL
+                placed.extend(walls)
+                budget -= 1
+                break
+            if budget == 0:
+                break
+        level.baffle_tiles = tuple(placed)
+        return bool(placed)
 
     def _stage_objectives(self, level: OpsGeneratedLevel) -> None:
         if level.tier < 3:
@@ -172,88 +308,6 @@ class OpsLevelGenerator(LevelGenerator):
             supply += extra
         for terminal in level.terminals:
             terminal.hack_seconds = 0.78 + 0.22 * terminal.value
-
-    def _stage_guards(self, level: OpsGeneratedLevel, blocked: set[tuple[int, int]]) -> None:
-        if not level.guards:
-            return
-        extraction = len(level.rooms) - 1
-        home = {
-            guard.guard_id: self.room_at_tile(level.rooms, world_to_tile(guard.position))
-            for guard in level.guards
-        }
-        priority = next(t for t in level.terminals if t.terminal_id == level.priority_terminal_id)
-        priority_room = self.room_at_tile(level.rooms, world_to_tile(priority.position))
-        distance = _distances(level.adjacency, priority_room)
-        exfil_distance = _distances(level.adjacency, extraction)
-
-        def pressure(room: int) -> tuple[int, int, int]:
-            # Relay teams watch hub corridors toward exfil. Crosswatch guards
-            # rotate toward the valuable optional node from different wings.
-            degree = sum(n not in (0, extraction) for n in level.adjacency[room])
-            if level.doctrine == "relay":
-                return degree, -exfil_distance[room], -room
-            return -distance[room], degree, -room
-
-        sweepers, sentries = _ROLES[level.tier]
-        roster = sorted(level.guards, key=lambda guard: (pressure(home[guard.guard_id]), -guard.guard_id), reverse=True)
-        sentry_ids = {guard.guard_id for guard in roster[:sentries]}
-        # Start the sweeper far from the stationary guard's post, favoring a
-        # genuinely different zone rather than stacking a doorway.
-        from_sentry = _distances(level.adjacency, home[roster[0].guard_id]) if sentries else {}
-        available = sorted(
-            roster[sentries:],
-            key=lambda guard: (from_sentry.get(home[guard.guard_id], 0), pressure(home[guard.guard_id]), -guard.guard_id),
-            reverse=True,
-        )
-        sweeper_ids = {guard.guard_id for guard in available[:sweepers]}
-        door_tiles = {frozenset((d.room_a, d.room_b)): d.tile for d in level.doors}
-        crossings: dict[frozenset[int], int] = {}
-        for guard in sorted(level.guards, key=lambda g: (g.guard_id not in sweeper_ids, g.guard_id)):
-            start = world_to_tile(guard.position)
-            room = home[guard.guard_id]
-            guard.grade = (
-                GuardGrade.ELITE if guard.guard_id in sentry_ids else
-                GuardGrade.INTERCEPTOR if guard.guard_id in sweeper_ids else GuardGrade.STANDARD
-            )
-            local = self._room_anchor(level.rooms[room], level.grid, blocked, away_from=start, prefer_far=True)
-            route = [start, local]
-            visited = {0, extraction, room}
-            # Ops simulation reads the second waypoint as the sentry's watch
-            # direction. Point it at an interior approach, never at spawn.
-            legs = 2 if guard.grade == GuardGrade.INTERCEPTOR and level.tier >= 4 else 1
-            if guard.grade == GuardGrade.ELITE:
-                choices = [n for n in level.adjacency[room] if n not in visited]
-                if choices:
-                    target = max(choices, key=pressure)
-                    route.insert(1, door_tiles[frozenset((room, target))])
-            else:
-                for _ in range(legs):
-                    choices = [n for n in level.adjacency[room] if n not in visited]
-                    if not choices:
-                        break
-                    target = max(
-                        choices, key=lambda n: (-crossings.get(frozenset((room, n)), 0), *pressure(n))
-                    )
-                    seam = frozenset((room, target))
-                    doorway = door_tiles[seam]
-                    crossings[seam] = crossings.get(seam, 0) + 1
-                    route += [doorway, self._room_anchor(
-                        level.rooms[target], level.grid, blocked, away_from=doorway, prefer_far=False
-                    )]
-                    visited.add(target)
-                    room = target
-            # Classic geometry's validator expects at least 3 distinct points.
-            if len(set(route)) < 3:
-                local_room = level.rooms[room]
-                sockets = [
-                    (x, y)
-                    for y in range(local_room.y + 1, local_room.y + ROOM_HEIGHT_TILES)
-                    for x in range(local_room.x + 1, local_room.x + ROOM_WIDTH_TILES)
-                    if (x, y) not in route and self._walkable(level.grid, blocked, (x, y))
-                ]
-                if sockets:
-                    route.append(min(sockets, key=lambda p: abs(p[0] - local[0]) + abs(p[1] - local[1])))
-            guard.patrol = [tile_center(tile) for tile in dict.fromkeys(route)]
 
     def _validate_routes(self, level: OpsGeneratedLevel, blocked: set[tuple[int, int]]) -> bool:
         """Validate the room graph on floor geometry, not just logical doors."""

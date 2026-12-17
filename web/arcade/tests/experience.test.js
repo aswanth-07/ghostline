@@ -7,7 +7,7 @@ import { TIERS } from '../src/core/config.js';
 import { TACTICAL_SPECS } from '../src/game/tactical.js';
 import { Store } from '../src/engine/storage.js';
 import {
-  MissionCues, RANKS, aiRecord, bestKey, failureBrief, heistObjectives, humanComparison, missionRank, opsIntel, parSeconds, playHint, rankPoints, threatIntel,
+  MissionCues, RANKS, aiRecord, bestKey, failureBrief, heistObjectives, humanComparison, missionRank, opsApproach, opsIntel, parSeconds, playHint, rankPoints, threatIntel,
 } from '../src/game/experience.js';
 
 const map = MAPS[1];
@@ -185,7 +185,7 @@ test('the AI record and personal-best key follow the layout', () => {
   assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:heist-1`);
   assert.notEqual(bestKey(randomMap(map.tier, map.seed), true), bestKey(map, true), 'a custom run never counts as a campaign clear');
   assert.equal(bestKey(map, false), `${map.tier}:${map.seed}:v1`);
-  assert.equal(bestKey(map, false, true), `${map.tier}:${map.seed}:ops-1`);
+  assert.equal(bestKey(map, false, true), `${map.tier}:${map.seed}:ops-2`);
   assert.notEqual(bestKey(randomMap(map.tier, map.seed), false, true), bestKey(map, false, true));
   assert.equal(humanComparison({ ...human, layout: 'ops' }, map), null);
 });
@@ -312,4 +312,37 @@ test('Operations intel describes the actual roster and marked route choices', ()
     terminals: [{ terminalId: 7, value: 2 }], priorityTerminalId: 7, bypassDoors: [[4, 5], [9, 2]],
   };
   assert.deepEqual(opsIntel(contract), { patrols: 2, sweepers: 1, sentries: 0, bypasses: 2, cache: 2 });
+});
+
+
+test('Operations planning hints use the archetype axis and actual extraction doors', () => {
+  const layout = {
+    extraction: [432, 400],
+    rooms: [
+      { roomId: 0, x: 0, y: 8, width: 10, height: 9 },
+      { roomId: 1, x: 10, y: 0, width: 10, height: 9 },
+      { roomId: 2, x: 10, y: 8, width: 10, height: 9 },
+    ],
+    doors: [{ roomA: 0, roomB: 2, tile: [10, 12] }, { roomA: 1, roomB: 2, tile: [13, 8] }],
+  };
+  assert.equal(opsApproach(layout), null);
+  const intel = opsApproach({ ...layout, layoutArchetype: 'switchback', layoutAxis: 'vertical' });
+  assert.equal(intel.name, 'Switchback');
+  assert.match(intel.hint, /north–south/);
+  assert.deepEqual(intel.exits, [{ x: 13, y: 8, side: 'North' }, { x: 10, y: 12, side: 'West' }]);
+  assert.match(opsApproach({ ...layout, layoutArchetype: 'hub', layoutAxis: 'horizontal' }).hint, /east–west/);
+  assert.match(opsApproach({ ...layout, layoutArchetype: 'circuit' }).hint, /outer links/);
+});
+
+
+test('Operations map revisions never compare against old personal bests', () => {
+  const data = { best: { [`${map.tier}:${map.seed}:ops-1`]: { seconds: 9, rank: 'S' } } };
+  withStorage(JSON.stringify(data), () => {
+    const store = new Store();
+    const key = bestKey(map, false, true);
+    assert.equal(store.best(key), null);
+    store.recordRun(key, { success: true, durationSeconds: 12, score: 1 }, 'A');
+    assert.equal(store.best(key).seconds, 12);
+    assert.equal(store.best(`${map.tier}:${map.seed}:ops-1`).seconds, 9);
+  });
 });

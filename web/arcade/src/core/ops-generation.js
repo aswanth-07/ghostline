@@ -1,8 +1,13 @@
 // Paired with src/ghostline/ops_generation.py. The classic stream is untouched.
-import { GUARD_GRADE, ROOM_HEIGHT_TILES, ROOM_WIDTH_TILES, TILE_DOOR, TILE_WALL } from './config.js';
+import { ROOM_HEIGHT_TILES, ROOM_WIDTH_TILES, TILE_DOOR, TILE_WALL } from './config.js';
+import { Generator, SeedSequence } from './pcg64.js';
+import { stageOpsEncounters } from './ops-encounters.js';
+
+const layoutArchetypes = ['circuit', 'switchback', 'hub'];
+const layoutDomain = 0x4F50534D;
+const minGraphLoops = [0, 0, 1, 1, 2, 2, 3];
 
 const specialist = new Set(['security', 'server', 'vault']);
-const roles = [[0, 0], [0, 0], [0, 0], [1, 0], [1, 1], [1, 1], [2, 1]];
 const tileKey = (x, y) => `${x},${y}`;
 const seamKey = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
 
@@ -33,23 +38,83 @@ function approaches(level, door) {
   return [[x, y - 1], [x, y + 1]];
 }
 
-function openBypasses(level, blocked, { worldToTile, walkable }) {
+function stageTopology(level, blocked, rng, { worldToTile, walkable }) {
   const byCoords = new Map(level.rooms.map((r) => [tileKey(r.column, r.row), r]));
-  const security = [...level.guards, ...level.cameras].map((unit) => worldToTile(unit.position));
-  const candidates = [];
+  const maxCol = level.rooms.at(-1).column;
+  const maxRow = level.rooms.at(-1).row;
+  const security = level.cameras.map((camera) => worldToTile(camera.position));
+  const horizontal = level.layoutAxis === 'horizontal';
+  const handed = rng.integers(0, 2);
+  const transverseEnd = horizontal ? maxRow : maxCol;
+  const longitudinalEnd = horizontal ? maxCol : maxRow;
+  const center = Math.floor((transverseEnd + handed) / 2);
+  const midpoint = Math.floor((longitudinalEnd + handed) / 2);
+  const ranked = [];
   for (const r of level.rooms) {
-    for (const [col, row, tile] of [
-      [r.column + 1, r.row, [r.x + ROOM_WIDTH_TILES, r.y + Math.floor(ROOM_HEIGHT_TILES / 2)]],
-      [r.column, r.row + 1, [r.x + Math.floor(ROOM_WIDTH_TILES / 2), r.y + ROOM_HEIGHT_TILES]],
+    for (const [acrossColumns, col, row, x, y] of [
+      [true, r.column + 1, r.row, r.x + ROOM_WIDTH_TILES, r.y + Math.floor(ROOM_HEIGHT_TILES / 2)],
+      [false, r.column, r.row + 1, r.x + Math.floor(ROOM_WIDTH_TILES / 2), r.y + ROOM_HEIGHT_TILES],
     ]) {
       const neighbour = byCoords.get(tileKey(col, row));
-      if (!neighbour || level.grid.get(...tile) !== TILE_WALL) continue;
-      const door = { tile, roomA: r.roomId, roomB: neighbour.roomId };
-      if (!approaches(level, door).every(([x, y]) => walkable(level.grid, blocked, x, y))) continue;
-      if (security.some(([x, y]) => Math.abs(tile[0] - x) + Math.abs(tile[1] - y) <= 2)) continue;
-      candidates.push(door);
+      if (!neighbour) continue;
+      const perimeter = acrossColumns ? r.row === 0 || r.row === maxRow : r.column === 0 || r.column === maxCol;
+      const along = acrossColumns === horizontal;
+      const long = horizontal ? r.column : r.row;
+      const short = horizontal ? r.row : r.column;
+      let priority;
+      if (level.layoutArchetype === 'circuit') priority = perimeter ? 5 : 1;
+      else if (level.layoutArchetype === 'switchback') {
+        const turnAt = (short + handed) % 2 ? longitudinalEnd : 0;
+        priority = along || long === turnAt ? 5 : (long === 0 || long === longitudinalEnd ? 2 : 0);
+      } else priority = along ? (short === center ? 5 : 1) : (long === midpoint ? 5 : 2);
+      const offsets = [1, -1, 2, -2];
+      const first = rng.integers(0, offsets.length);
+      const tie = rng.integers(0, 2 ** 31);
+      for (const delta of [...offsets.slice(first), ...offsets.slice(0, first), 0]) {
+        const tile = acrossColumns ? [x, y + delta] : [x + delta, y];
+        const door = { tile, roomA: r.roomId, roomB: neighbour.roomId };
+        if (security.some(([sx, sy]) => Math.abs(tile[0] - sx) + Math.abs(tile[1] - sy) <= 2)) continue;
+        if (approaches(level, door).every(([a, b]) => walkable(level.grid, blocked, a, b))) {
+          ranked.push([-priority, tie, door.roomA, door.roomB, door]);
+          break;
+        }
+      }
     }
   }
+  ranked.sort((a, b) => compare(a.slice(0, 4), b.slice(0, 4)));
+  const parents = level.rooms.map((room) => room.roomId);
+  const root = (room) => {
+    while (parents[room] !== room) {
+      parents[room] = parents[parents[room]];
+      room = parents[room];
+    }
+    return room;
+  };
+  const tree = [], optional = [];
+  for (const [, , , , door] of ranked) {
+    const a = root(door.roomA), b = root(door.roomB);
+    if (a !== b) {
+      tree.push(door);
+      parents[b] = a;
+    } else optional.push(door);
+  }
+  if (tree.length !== level.rooms.length - 1) return false;
+  for (const door of level.doors) level.grid.set(...door.tile, TILE_WALL);
+  level.doors = [];
+  level.adjacency = new Map(level.rooms.map((room) => [room.roomId, []]));
+  const loopTarget = minGraphLoops[level.tier] + +(level.tier >= 3 && level.layoutArchetype === 'hub');
+  for (const door of [...tree, ...optional.slice(0, loopTarget)]) openDoor(level, door);
+  return level.tier === 1 || openBypasses(level, optional.slice(loopTarget));
+}
+
+function openDoor(level, door) {
+  level.grid.set(...door.tile, TILE_DOOR);
+  level.doors.push(door);
+  level.adjacency.get(door.roomA).push(door.roomB);
+  level.adjacency.get(door.roomB).push(door.roomA);
+}
+
+function openBypasses(level, candidates) {
   const exfil = level.rooms.length - 1;
   while (true) {
     const cuts = level.doors
@@ -67,12 +132,66 @@ function openBypasses(level, blocked, { worldToTile, walkable }) {
     }
     if (best < 0) return false;
     const [door] = candidates.splice(best, 1);
-    level.grid.set(...door.tile, TILE_DOOR);
-    level.doors.push(door);
-    level.adjacency.get(door.roomA).push(door.roomB);
-    level.adjacency.get(door.roomB).push(door.roomA);
+    openDoor(level, door);
     level.bypassDoors.push(door.tile);
   }
+}
+
+function stageBaffles(level, blocked, rng, { walkable, worldToTile }) {
+  level.baffleTiles = [];
+  if (level.tier === 1) return true;
+  const motif = {
+    circuit: [[-1, 0], [0, 0], [1, 0]],
+    switchback: [[-1, 0], [0, 0], [0, 1]],
+    hub: [[-1, 0], [0, 0], [1, 0], [0, 1]],
+  }[level.layoutArchetype];
+  const vertical = level.layoutAxis === 'vertical';
+  const rooms = level.rooms.slice(1, -1);
+  rng.shuffle(rooms);
+  const essential = [level.spawn, level.extraction, ...level.cameras.map(c => c.position),
+    ...level.terminals.map(t => t.position)].map(worldToTile);
+  let budget = Math.floor(level.tier / 2);
+  for (const room of rooms) {
+    const anchors = [];
+    for (const y of [3, 4, 5]) for (const x of [3, 5, 7]) anchors.push([x, y]);
+    rng.shuffle(anchors);
+    const mirrored = rng.integers(0, 2) ? -1 : 1;
+    const walk = new Map();
+    for (let y = room.y + 1; y < room.y + ROOM_HEIGHT_TILES; y++) {
+      for (let x = room.x + 1; x < room.x + ROOM_WIDTH_TILES; x++) {
+        if (walkable(level.grid, blocked, x, y)) walk.set(tileKey(x, y), [x, y]);
+      }
+    }
+    for (const [cx, cy] of anchors) {
+      const walls = motif.map(([dx, dy]) => [
+        room.x + cx + (vertical ? dy * mirrored : dx),
+        room.y + cy + (vertical ? dx : dy * mirrored),
+      ]);
+      if (!walls.every(([x, y]) => walk.has(tileKey(x, y)))) continue;
+      if (walls.some(([x, y]) => essential.some(([tx, ty]) => Math.abs(x - tx) + Math.abs(y - ty) <= 1))) continue;
+      const floor = new Map(walk);
+      for (const [x, y] of walls) floor.delete(tileKey(x, y));
+      const queue = [floor.values().next().value];
+      const seen = new Set([tileKey(...queue[0])]);
+      for (let i = 0; i < queue.length; i++) {
+        const [x, y] = queue[i];
+        for (const [a, b] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+          const key = tileKey(a, b);
+          if (floor.has(key) && !seen.has(key)) {
+            seen.add(key);
+            queue.push([a, b]);
+          }
+        }
+      }
+      if (seen.size !== floor.size) continue;
+      for (const [x, y] of walls) level.grid.set(x, y, TILE_WALL);
+      level.baffleTiles.push(...walls);
+      budget--;
+      break;
+    }
+    if (budget === 0) break;
+  }
+  return level.baffleTiles.length > 0;
 }
 
 function stageObjectives(level, { roomAtTile, worldToTile }) {
@@ -96,81 +215,6 @@ function stageObjectives(level, { roomAtTile, worldToTile }) {
     supply += extra;
   }
   for (const terminal of level.terminals) terminal.hackSeconds = 0.78 + 0.22 * terminal.value;
-}
-
-function stageGuards(level, blocked, generator, { roomAtTile, worldToTile, tileCenter, walkable }) {
-  if (!level.guards.length) return;
-  const exfil = level.rooms.length - 1;
-  const home = new Map(level.guards.map((g) => [g.guardId, roomAtTile(level.rooms, ...worldToTile(g.position))]));
-  const priority = level.terminals.find((t) => t.terminalId === level.priorityTerminalId);
-  const priorityRoom = roomAtTile(level.rooms, ...worldToTile(priority.position));
-  const distance = distances(level.adjacency, priorityRoom);
-  const exfilDistance = distances(level.adjacency, exfil);
-  const pressure = (room) => {
-    const degree = level.adjacency.get(room).filter((n) => n !== 0 && n !== exfil).length;
-    return level.doctrine === 'relay' ? [degree, -exfilDistance.get(room), -room] : [-distance.get(room), degree, -room];
-  };
-  const [sweepers, sentries] = roles[level.tier];
-  const roster = [...level.guards].sort((a, b) => compare(
-    [...pressure(home.get(b.guardId)), -b.guardId],
-    [...pressure(home.get(a.guardId)), -a.guardId],
-  ));
-  const sentryIds = new Set(roster.slice(0, sentries).map((g) => g.guardId));
-  const fromSentry = sentries ? distances(level.adjacency, home.get(roster[0].guardId)) : new Map();
-  const score = (g) => [fromSentry.get(home.get(g.guardId)) || 0, ...pressure(home.get(g.guardId)), -g.guardId];
-  const available = roster.slice(sentries).sort((a, b) => compare(score(b), score(a)));
-  const sweeperIds = new Set(available.slice(0, sweepers).map((g) => g.guardId));
-  const doors = new Map(level.doors.map((d) => [seamKey(d.roomA, d.roomB), d.tile]));
-  const crossings = new Map();
-  const order = (g) => [+!sweeperIds.has(g.guardId), g.guardId];
-  for (const guard of [...level.guards].sort((a, b) => compare(order(a), order(b)))) {
-    const start = worldToTile(guard.position);
-    let room = home.get(guard.guardId);
-    guard.grade = sentryIds.has(guard.guardId) ? GUARD_GRADE.ELITE
-      : sweeperIds.has(guard.guardId) ? GUARD_GRADE.INTERCEPTOR : GUARD_GRADE.STANDARD;
-    const local = generator.roomAnchor(level.rooms[room], level.grid, blocked, start, true);
-    const route = [start, local];
-    const visited = new Set([0, exfil, room]);
-    const legs = guard.grade === GUARD_GRADE.INTERCEPTOR && level.tier >= 4 ? 2 : 1;
-    if (guard.grade === GUARD_GRADE.ELITE) {
-      const choices = level.adjacency.get(room).filter((n) => !visited.has(n));
-      if (choices.length) {
-        const target = choices.sort((a, b) => compare(pressure(b), pressure(a)))[0];
-        route.splice(1, 0, doors.get(seamKey(room, target)));
-      }
-    } else {
-      for (let i = 0; i < legs; i++) {
-        const choices = level.adjacency.get(room).filter((n) => !visited.has(n));
-        if (!choices.length) break;
-        const score = (n) => [-(crossings.get(seamKey(room, n)) || 0), ...pressure(n)];
-        const target = choices.sort((a, b) => compare(score(b), score(a)))[0];
-        const seam = seamKey(room, target);
-        const door = doors.get(seam);
-        crossings.set(seam, (crossings.get(seam) || 0) + 1);
-        route.push(door, generator.roomAnchor(level.rooms[target], level.grid, blocked, door, false));
-        visited.add(target);
-        room = target;
-      }
-    }
-    const unique = new Map(route.map((tile) => [tileKey(...tile), tile]));
-    if (unique.size < 3) {
-      const localRoom = level.rooms[room];
-      let nearest = null;
-      let distance = Infinity;
-      for (let y = localRoom.y + 1; y < localRoom.y + ROOM_HEIGHT_TILES; y++) {
-        for (let x = localRoom.x + 1; x < localRoom.x + ROOM_WIDTH_TILES; x++) {
-          if (unique.has(tileKey(x, y)) || !walkable(level.grid, blocked, x, y)) continue;
-          const d = Math.abs(x - local[0]) + Math.abs(y - local[1]);
-          if (d < distance) {
-            distance = d;
-            nearest = [x, y];
-          }
-        }
-      }
-      if (nearest) unique.set(tileKey(...nearest), nearest);
-    }
-    guard.patrol = [...unique.values()].map(([x, y]) => tileCenter(x, y));
-  }
 }
 
 function validateRoutes(level, blocked, { walkable, worldToTile }) {
@@ -205,13 +249,18 @@ function validateRoutes(level, blocked, { walkable, worldToTile }) {
 
 export function stageOpsLayout(level, rng, generator, geometry) {
   const { tier } = level;
+  const layoutSeed = new SeedSequence([level.seed, tier, layoutDomain]).generateState32(1)[0];
+  const layoutRng = new Generator(layoutSeed);
   level.ruleset = 'ops';
+  level.layoutArchetype = layoutArchetypes[layoutRng.integers(0, layoutArchetypes.length)];
+  level.layoutAxis = layoutRng.integers(0, 2) ? 'vertical' : 'horizontal';
   level.doctrine = tier === 1 ? 'orientation' : tier === 2 ? 'watch' : rng.integers(0, 2) ? 'crosswatch' : 'relay';
   level.priorityTerminalId = null;
   level.bypassDoors = [];
   const blocked = geometry.blockedTiles(level.props);
-  if (tier > 1 && !openBypasses(level, blocked, geometry)) return false;
+  if (!stageTopology(level, blocked, rng, geometry)) return false;
+  if (!stageBaffles(level, blocked, rng, geometry)) return false;
   stageObjectives(level, geometry);
-  stageGuards(level, blocked, generator, geometry);
+  if (!stageOpsEncounters(level, blocked, rng, generator, geometry)) return false;
   return validateRoutes(level, blocked, geometry);
 }

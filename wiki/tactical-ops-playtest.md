@@ -18,10 +18,15 @@ Open [localhost:8092](http://localhost:8092/). Choose **Operations**, then
 type a seed, or leave it blank for a fresh layout. The briefing's
 **Preview map** doesn't start the clock; **Begin mission** does.
 
-- Try [Level 3, Greenhouse](http://localhost:8092/?map=greenhouse&mode=play&layout=ops)
-  for the first sweeper, or [Level 6, seed 35](http://localhost:8092/?level=6&seed=35&mode=play&layout=ops)
-  for the full enemy roster. In the second map, the deep terminal route can
-  reach quota in three stops; a route without it takes four.
+- Try [Level 3, Greenhouse](http://localhost:8092/?map=greenhouse&mode=play&layout=ops-2)
+  for the first sweeper, or [Level 6, seed 35](http://localhost:8092/?level=6&seed=35&mode=play&layout=ops-2)
+  for the full enemy roster. In the briefing, Circuit, Switchback or Hub gives
+  a route-planning cue. The blueprint labels the real doors into extraction,
+  not routes that are guaranteed safe.
+
+  `layout=ops-2` identifies the revised geometry. Older unversioned
+  `layout=ops` links open the latest preview, not the original floor plan.
+  Earlier Operations bests are kept but don't count toward this version.
 - Move with **WASD** or the arrows, **Shift** to dash, **Space** or **E** to
   pulse, and **Q** for the map. **Esc** pauses, and **R** retries the seed.
   On touch, use the stick and the Dash, Pulse and Map controls.

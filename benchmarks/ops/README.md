@@ -1,4 +1,17 @@
-# Ghostline Ops pilot evidence
+# Archived Ghostline Ops pilot evidence
+
+**Scope:** The LOS pilot and longer high-tier run below apply only to the
+pre-randomization maps (source fingerprint
+`bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2`).
+Neither is a benchmark for redesigned maps or encounters. Evidence is kept
+byte-identical in the linked receipts, and prior Ops checkpoints are rejected
+by the new source-contract check even though the tensors have the same shapes.
+The frozen Classic fingerprint and its published benchmark are unchanged.
+See the separate [map-overhaul smoke test](map-overhaul-smoke.md) for a small
+headless compatibility probe on the new rules.
+
+To reproduce these archived results, check out the pre-randomization snapshot
+`bc108f6cf8fea9eb4f5a105b556c09f193a0dea1` before running the recipe below.
 
 These are **validation-only**, not the published v1 audit. The two modes use
 different maps and sensors. Current Ops dynamic security observations require

@@ -1,7 +1,7 @@
-# High-tier LOS candidate selection
+# Archived high-tier LOS candidate selection
 
-Recorded before scoring the adapted policy. Sensor contract is the strict
-LOS fingerprint `bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2`.
+Recorded before scoring the adapted policy on pre-randomization maps. The
+archived source and sensor contract fingerprint is `bc10ee4a9f1137cdc435bb803627878fc36a44b707148e48e27751664c1ee4c2`.
 
 - Initial weights and comparison: published frozen PyTorch checkpoint, with
   both policies receiving identical LOS observations and identical matched maps.

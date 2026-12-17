@@ -22,6 +22,7 @@ recursive-include web *
 include wiki/index.md
 include wiki/implementation.md
 include wiki/training.md
+include wiki/ops-learning.md
 include wiki/setup.md
 include wiki/assets.md
 include wiki/web-deployment.md

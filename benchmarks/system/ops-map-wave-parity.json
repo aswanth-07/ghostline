@@ -1,0 +1,94 @@
+{
+  "layouts_checked": 600,
+  "parity_failures": 0,
+  "per_tier": {
+    "1": {
+      "attempts": 100,
+      "max_attempt": 0,
+      "new_seams": 0,
+      "baffle_tiles": 0,
+      "doctrines": {
+        "orientation": 100
+      },
+      "archetypes": {
+        "switchback": 27,
+        "hub": 31,
+        "circuit": 42
+      }
+    },
+    "2": {
+      "attempts": 100,
+      "max_attempt": 0,
+      "new_seams": 49,
+      "baffle_tiles": 337,
+      "doctrines": {
+        "watch": 100
+      },
+      "archetypes": {
+        "hub": 37,
+        "switchback": 28,
+        "circuit": 35
+      }
+    },
+    "3": {
+      "attempts": 100,
+      "max_attempt": 0,
+      "new_seams": 62,
+      "baffle_tiles": 328,
+      "doctrines": {
+        "crosswatch": 58,
+        "relay": 42
+      },
+      "archetypes": {
+        "switchback": 35,
+        "hub": 28,
+        "circuit": 37
+      }
+    },
+    "4": {
+      "attempts": 100,
+      "max_attempt": 0,
+      "new_seams": 54,
+      "baffle_tiles": 670,
+      "doctrines": {
+        "crosswatch": 48,
+        "relay": 52
+      },
+      "archetypes": {
+        "hub": 35,
+        "circuit": 32,
+        "switchback": 33
+      }
+    },
+    "5": {
+      "attempts": 100,
+      "max_attempt": 0,
+      "new_seams": 86,
+      "baffle_tiles": 662,
+      "doctrines": {
+        "crosswatch": 55,
+        "relay": 45
+      },
+      "archetypes": {
+        "switchback": 35,
+        "hub": 31,
+        "circuit": 34
+      }
+    },
+    "6": {
+      "attempts": 100,
+      "max_attempt": 0,
+      "new_seams": 49,
+      "baffle_tiles": 1002,
+      "doctrines": {
+        "relay": 51,
+        "crosswatch": 49
+      },
+      "archetypes": {
+        "circuit": 43,
+        "hub": 34,
+        "switchback": 23
+      }
+    }
+  }
+}

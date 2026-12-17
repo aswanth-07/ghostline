@@ -1,4 +1,4 @@
-import { GUARD_GRADE, TIERS } from '../core/config.js';
+import { GUARD_GRADE, TIERS, TILE_SIZE } from '../core/config.js';
 import { TACTICAL_SPECS } from './tactical.js';
 
 export const SHOWCASE_ID = 'core';
@@ -24,7 +24,7 @@ export function aiRecord(map, tactical) {
 
 // Personal-best storage key: one entry per sector seed and layout.
 export function bestKey(map, tactical, ops = false) {
-  if (ops) return `${map.tier}:${map.seed}:${map.id === 'random' ? 'ops-1-custom' : 'ops-1'}`;
+  if (ops) return `${map.tier}:${map.seed}:${map.id === 'random' ? 'ops-2-custom' : 'ops-2'}`;
   return `${map.tier}:${map.seed}:${tactical ? (map.id === 'random' ? 'heist-1-custom' : 'heist-1') : 'v1'}`;
 }
 
@@ -55,6 +55,32 @@ export function opsIntel(level) {
     patrols: guards.length - sweepers - sentries, sweepers, sentries,
     bypasses: level.bypassDoors?.length || 0, cache: cache?.value ?? null,
   };
+}
+
+// The blueprint shows the public floor plan, not enemy itineraries.
+export function opsApproach(level) {
+  let name, hint;
+  const axis = level.layoutAxis === 'vertical' ? 'north–south' : 'east–west';
+  if (level.layoutArchetype === 'circuit') {
+    name = 'Circuit';
+    hint = 'Read the outer links first. A central doorway may shorten the route.';
+  } else if (level.layoutArchetype === 'switchback') {
+    name = 'Switchback';
+    hint = `Lanes favor ${axis}. Pick the next cross-passage before committing to a lane.`;
+  } else if (level.layoutArchetype === 'hub') {
+    name = 'Hub';
+    hint = `Look for the ${axis} spine. Check its branches before crossing it again.`;
+  } else return null;
+
+  const [x, y] = level.extraction.map(p => p / TILE_SIZE);
+  const room = level.rooms.find(r => r.x < x && r.y < y && x < r.x + r.width && y < r.y + r.height);
+  const exits = room ? level.doors.filter(d => d.roomA === room.roomId || d.roomB === room.roomId).map(d => {
+    const [dx, dy] = d.tile;
+    const other = level.rooms.find(r => r.roomId === (d.roomA === room.roomId ? d.roomB : d.roomA));
+    const side = other.x < room.x ? 'West' : other.x > room.x ? 'East' : other.y < room.y ? 'North' : 'South';
+    return { x: dx, y: dy, side };
+  }).sort((a, b) => a.y - b.y || a.x - b.x) : [];
+  return { name, hint, exits };
 }
 
 // Tactical ranks use a human sector par. Benchmark keeps its recorded pace.

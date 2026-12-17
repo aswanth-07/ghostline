@@ -244,7 +244,7 @@ function maxBy(items, score) {
   return best;
 }
 
-const opsGeometry = { blockedTiles, roomAtTile, tileCenter, walkable, worldToTile };
+const opsGeometry = { blockedTiles, floodFill, roomAtTile, tileCenter, walkable, worldToTile };
 
 export class LevelGenerator {
   generate(seed, tier, ruleset = 'classic') {

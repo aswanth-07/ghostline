@@ -10,7 +10,7 @@ import { THEMES } from '../engine/palette.js';
 import { moveFromVector } from '../engine/input.js';
 import { WorldRenderer } from './world.js';
 import { MAPS, randomMap } from './maps.js';
-import { campaign, missionGoal, SHOWCASE_ID, aiRecord, bestKey, failureBrief, heistObjectives, opsIntel, parSeconds, playHint, threatIntel } from './experience.js';
+import { campaign, missionGoal, SHOWCASE_ID, aiRecord, bestKey, failureBrief, heistObjectives, opsApproach, opsIntel, parSeconds, playHint, threatIntel } from './experience.js';
 import { ALARM_NAMES } from './security.js';
 import { sprites } from './sprites.js';
 
@@ -328,6 +328,7 @@ export class ArcadeShell {
       : (touch ? [['Stick', 'Move'], ['Dash', 'Hold to sprint'], ['Pulse', 'Blind nearby cameras'], ['Map', 'Facility blueprint']]
         : [['WASD / Arrows', 'Move quietly'], ['Shift', 'Dash draws guards'], ['Space / E', 'Pulse to break pursuit'], ['Q', 'Facility map'], ['Esc', 'Pause']]);
     const op = scene.ops ? opsIntel(level) : null;
+    const approach = op && opsApproach(level);
     const roleDetails = op ? [
       op.patrols ? `${plural(op.patrols, 'patrol')}: hears dashes` : '',
       op.sweepers ? `${plural(op.sweepers, 'sweeper')}: answers radio calls` : '',
@@ -337,7 +338,7 @@ export class ArcadeShell {
       op.bypasses ? 'Blue dashed doors on the map mark bypasses.' : '',
       op.cache ? `The ★ deep cache is worth ${op.cache} data, but is optional.` : '',
     ].filter(Boolean).join(' ') : '';
-    const opsTip = roleDetails || plan ? `<p class="heist-tip">${roleDetails ? `<b>Security roles:</b> ${roleDetails}. ` : ''}${plan}</p>` : '';
+    const opsTip = roleDetails || plan || approach ? `<p class="heist-tip">${approach ? `<b>${approach.name}.</b> ${approach.hint} ` : ''}${roleDetails ? `<b>Security roles:</b> ${roleDetails}. ` : ''}${plan}</p>` : '';
     const hint = watching ? 'Policy engages in <b id="brief-count">3</b>' : 'The clock starts when you begin.';
     return `<section class="briefing" role="dialog" aria-modal="true" aria-labelledby="brief-title" style="--accent:${theme.accent || '#78B7D8'}"><div class="brief-card"><header class="brief-head"><span class="brief-kicker">Mission briefing · ${escape(theme.code || 'SEC')}</span><h2 id="brief-title">${escape(mapTitle(scene.map))}</h2><span class="brief-level">Level ${scene.map.tier} · ${escape(TIERS[scene.map.tier].name)} · ${layoutName(scene)}${scene.map.id === 'random' ? ` · Seed #${scene.map.seed}` : ''}</span></header><div class="brief-grid"><section><h3>Objective</h3><ol class="brief-steps">${objective}</ol></section><section><h3>Threat intel</h3><ul class="threat-list">${threatList(t)}<li>${icon('pulse')}<b>${level.pulseCharges}</b> pulse charge${level.pulseCharges === 1 ? '' : 's'}</li></ul></section><section><h3>${watching ? 'Watching' : 'Controls'}</h3>${keyRows(controls)}</section></div>${opsTip}${h ? `<p class="heist-tip">${h.design.label ? `<b class="tone-violet">★ Starred key</b> ${h.design.detail} for 12 seconds. ` : '<b>Open the map</b> to read the patrol before you move. '}Reach the alarm unseen and backup waits six seconds.</p>` : ''}<footer class="brief-foot"><span class="brief-hint" id="brief-hint">${hint}</span>${btn('toggle-map', 'Preview map', 'map', 'btn-secondary')}${btn('brief-go', watching ? 'Start now' : 'Begin mission', 'play', 'btn-primary', 'data-focus')}</footer></div></section>`;
   }
@@ -384,11 +385,13 @@ export class ArcadeShell {
     const scene = this.game;
     const sim = scene.session.sim;
     const rem = sim.level.terminals.filter((t) => !t.completed).length;
-    const modeNote = `${layoutName(scene)} · ${plural(sim.level.guards.length, 'guard')} · ${plural(sim.level.cameras.length, 'camera')}`;
+    const approach = scene.ops && opsApproach(sim.level);
+    const modeNote = `${layoutName(scene)}${approach ? ' · ' + approach.name : ''} · ${plural(sim.level.guards.length, 'guard')} · ${plural(sim.level.cameras.length, 'camera')}`;
+    const exits = approach?.exits.map((door, i) => `${String.fromCharCode(65 + i)} ${door.side}`).join(' · ');
     const op = scene.ops ? opsIntel(sim.level) : null;
     const opLegend = op
       ? `${op.bypasses ? '<span class="tone-blue">▣ Bypass door</span>' : ''}${op.cache ? `<span class="tone-violet">★ Deep cache (+${op.cache}, optional)</span>` : ''}` : '';
-    return `<div class="bp-bar"><span class="mono-dim">${modeNote}</span><span class="mono-label">${scene.tactical ? missionGoal(sim) : sim.quotaMet ? 'QUOTA SECURED · PROCEED TO EXTRACTION' : `${sim.data}/${sim.level.quota} DATA · ${rem} NODE${rem === 1 ? '' : 'S'} LEFT`}</span></div><div class="bp-frame"><canvas id="full-blueprint" width="1180" height="690" aria-label="Full facility tactical blueprint map"></canvas></div><div class="bp-legend"><span><i class="lg-you"></i>Runner</span><span><i class="lg-term"></i>${scene.tactical ? 'Access key' : 'Data node (+N)'}</span><span><i class="lg-exit"></i>Extraction</span><span><i class="lg-guard"></i>${scene.ops ? 'Visible security' : 'Guard &amp; patrol'}</span><span><i class="lg-cam"></i>Camera</span>${scene.tactical ? `<span>▣ Vault</span><span class="tone-green">┅ Escape route</span>${sim.level.heist.design.label ? `<span class="tone-violet">★ ${sim.level.heist.design.detail} for 12s</span>` : ''}` : '<span><i class="lg-door"></i>Doorway</span>'}${opLegend}<span class="bp-tip"><kbd>Q</kbd> or <kbd>Esc</kbd> to close</span></div>`;
+    return `<div class="bp-bar"><span class="mono-dim">${modeNote}</span><span class="mono-label">${scene.tactical ? missionGoal(sim) : sim.quotaMet ? 'QUOTA SECURED · PROCEED TO EXTRACTION' : `${sim.data}/${sim.level.quota} DATA · ${rem} NODE${rem === 1 ? '' : 'S'} LEFT`}</span></div><div class="bp-frame"><canvas id="full-blueprint" width="1180" height="690" aria-label="Full facility tactical blueprint map"></canvas></div><div class="bp-legend"><span><i class="lg-you"></i>Runner</span><span><i class="lg-term"></i>${scene.tactical ? 'Access key' : 'Data node (+N)'}</span><span><i class="lg-exit"></i>Extraction</span><span><i class="lg-guard"></i>${scene.ops ? 'Visible security' : 'Guard &amp; patrol'}</span><span><i class="lg-cam"></i>Camera</span>${scene.tactical ? `<span>▣ Vault</span><span class="tone-green">┅ Escape route</span>${sim.level.heist.design.label ? `<span class="tone-violet">★ ${sim.level.heist.design.detail} for 12s</span>` : ''}` : '<span><i class="lg-door"></i>Doorway</span>'}${opLegend}${exits ? `<span class="tone-green">Exit doors: ${exits}</span>` : ''}<span class="bp-tip"><kbd>Q</kbd> or <kbd>Esc</kbd> to close</span></div>`;
   }
 
   sectorMarkup() {
@@ -1448,6 +1451,26 @@ export class ArcadeShell {
       ctx.restore();
     }
 
+    // Mark the real doors into the extraction room, not a predicted safe path.
+    if (full && scene.ops) {
+      ctx.save();
+      const pin = Math.max(8, Math.min(25, 7200 / canvas.clientWidth));
+      ctx.font = `bold ${pin * 1.5}px monospace`;
+      ctx.lineWidth = pin / 8;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const [i, door] of (opsApproach(sim.level)?.exits || []).entries()) {
+        const x = ox + (door.x + 0.5) * cell, y = oy + (door.y + 0.5) * cell;
+        ctx.fillStyle = '#142921';
+        ctx.fillRect(x - pin, y - pin, 2 * pin, 2 * pin);
+        ctx.strokeStyle = '#8BE3AF';
+        ctx.strokeRect(x - pin, y - pin, 2 * pin, 2 * pin);
+        ctx.fillStyle = '#B8F9CE';
+        ctx.fillText(String.fromCharCode(65 + i), x, y);
+      }
+      ctx.restore();
+    }
+
     if (full && scene.session.path.length > 1) {
       ctx.strokeStyle = 'rgba(134,191,224,0.52)';
       ctx.lineWidth = 2;
@@ -1633,7 +1656,7 @@ export class ArcadeShell {
     const url = new URL(location.href.startsWith('http') ? location.href : SITE);
     url.hash = '';
     url.search = map.id === 'random' ? `?level=${map.tier}&seed=${map.seed}&mode=play` : `?map=${map.id}&mode=play`;
-    url.searchParams.set('layout', layoutOf(this.game));
+    url.searchParams.set('layout', this.game.ops ? 'ops-2' : layoutOf(this.game));
     const link = url.toString();
     try {
       if (navigator.share) { await navigator.share({ title: 'Ghostline', text: `Try ${mapTitle(map)} (Level ${map.tier}) in ${layoutName(this.game)}.`, url: link }); return; }
