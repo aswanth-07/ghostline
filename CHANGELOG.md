@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in stealth ruleset (`ghostline play --rules stealth`): fog of war,
+  sight-based chase, pulse dazzle, camera dispatch, and a lockdown that seals
+  the exit until trace drops. The released rules and fingerprint are unchanged.
+- `GhostlineFast-v1` (bit-identical vectorised observation) and
+  `GhostlineStealth-v0` (stealth rules, stealth reward, terminal timeouts,
+  Procgen-style seed control) Gymnasium ids.
+- Map v2, the `facility` layout (`ghostline play --map facility`, default for
+  `--rules stealth` and `GhostlineStealth-v0`): corridors, purpose-built rooms,
+  jittered and double doors, two door-disjoint routes from Level 2, furniture
+  by room type, and a renderer with per-room floors, wall faces, doorways and
+  lighting.
+- `scripts/stealth_benchmark.py`, `scripts/ppo_quickstart.py`, and the
+  [improvement plan](wiki/improvement-plan.md).
+
 ### Changed
 
 - Put the game, mission objectives, controls, and six named levels first in the

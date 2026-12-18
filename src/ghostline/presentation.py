@@ -26,7 +26,7 @@ from ghostline.config import (
 )
 from ghostline.simulation import GhostlineSimulation, angle_vector, norm
 from ghostline.resources import runtime_asset_path
-from ghostline.types import GuardGrade, GuardMode, Prop, SimEvent, Tile
+from ghostline.types import GuardGrade, GuardMode, Prop, Room, SimEvent, Tile
 
 LOGICAL_SIZE = (640, 360)
 TOUCH_JOYSTICK_CENTER = (76, 286)
@@ -375,6 +375,9 @@ class GhostlineRenderer:
         self.timer_warnings = True
         self.tutorial_hints = True
         self._role_cache: np.ndarray | None = None
+        self._room_index_cache: np.ndarray | None = None
+        self._shadow_strips: dict[tuple, pygame.Surface] = {}
+        self._glow_cache: dict[tuple, pygame.Surface] = {}
         self._level_cache_identity: tuple[int, int, int] | None = None
         # Terrain is a pure function of the level grid, its room roles and the
         # seed; the simulation never writes to the grid. Painting it once per
@@ -581,7 +584,12 @@ class GhostlineRenderer:
             "drone_deployed": ("[ROTOR] Response drone inbound", VIOLET),
             "drone_warning": ("[NETWORK] Response drone threshold near", VIOLET),
             "guard_clear": ("[SECURITY] Search cleared", GREEN),
+            # Stealth-ruleset events (ghostline.stealth.rules).
+            "camera_dispatch": ("[RADIO] Camera called a guard", AMBER),
+            "facility_alert": ("[ALARM] All guards converging", RED),
+            "lockdown_lifted": ("[NETWORK] Lockdown lifted -- relay open", GREEN),
         }
+        sealed_exit = bool(getattr(getattr(self.sim, "rules", None), "lockdown_seals_exit", False))
         for event in events:
             position = np.asarray(event.position, dtype=np.float32)
             if event.kind in ("damage", "lockdown", "failure"):
@@ -601,7 +609,8 @@ class GhostlineRenderer:
                 self.security_clear_life = 1.35
             banner = {
                 "quota_met": "QUOTA SECURED // REACH EXTRACTION",
-                "lockdown": "LOCKDOWN // KEEP MOVING",
+                "lockdown": "LOCKDOWN // EXIT SEALED -- BREAK SIGHT" if sealed_exit else "LOCKDOWN // KEEP MOVING",
+                "lockdown_lifted": "LOCKDOWN LIFTED // RELAY OPEN",
                 "extracted": "GHOSTLINE ESTABLISHED",
             }.get(event.kind)
             if banner:
@@ -620,6 +629,9 @@ class GhostlineRenderer:
                 "drone_deployed": VIOLET,
                 "drone_warning": VIOLET,
                 "guard_clear": GREEN,
+                "camera_dispatch": AMBER,
+                "facility_alert": RED,
+                "lockdown_lifted": GREEN,
             }.get(event.kind)
             if color is None:
                 continue
@@ -959,13 +971,20 @@ class GhostlineRenderer:
         if self._level_cache_identity == identity and self._role_cache is not None:
             return
         cache = np.full(self.sim.level.grid.shape, "corridor", dtype=object)
+        room_index = np.full(self.sim.level.grid.shape, -1, dtype=np.int32)
         for room in self.sim.level.rooms:
             x1 = max(0, room.x)
             y1 = max(0, room.y)
             x2 = min(cache.shape[1], room.x + room.width + 1)
             y2 = min(cache.shape[0], room.y + room.height + 1)
             cache[y1:y2, x1:x2] = room.role
+        # Interiors always win over a neighbour's wall band, so a floor tile
+        # never takes the material of the room on the other side of a wall.
+        for room in self.sim.level.rooms:
+            cache[room.y + 1 : room.y + room.height - 1, room.x + 1 : room.x + room.width - 1] = room.role
+            room_index[room.y + 1 : room.y + room.height - 1, room.x + 1 : room.x + room.width - 1] = room.room_id
         self._role_cache = cache
+        self._room_index_cache = room_index
         self._level_cache_identity = identity
 
     def _room_role_at(self, tile_x: int, tile_y: int) -> str:
@@ -1011,6 +1030,7 @@ class GhostlineRenderer:
                     self._paint_wall_tile(walls, x, y)
                 else:
                     self._paint_floor_tile(floor, x, y)
+        self._paint_ceiling_lights(floor)
         self._floor_cache = floor
         self._wall_cache = walls
         self._terrain_identity = identity
@@ -1020,87 +1040,359 @@ class GhostlineRenderer:
         floor, _ = self._ensure_terrain_cache()
         self.logical.blit(floor, self._terrain_origin())
 
+    # ------------------------------------------------------------------
+    # Terrain: facility floors, walls, doors and ceiling light.
+    #
+    # Everything below is painted once per level into the terrain cache, so
+    # the extra detail costs nothing per frame.  The floor and wall layers
+    # stay separate (walls composite above the vision cones), and the wall
+    # layer never paints outside wall tiles.
+    # ------------------------------------------------------------------
+
+    def _tile_open(self, x: int, y: int) -> bool:
+        grid = self.sim.level.grid
+        return 0 <= y < grid.shape[0] and 0 <= x < grid.shape[1] and grid[y, x] != Tile.WALL
+
+    @staticmethod
+    def _shade(color: tuple[int, int, int], delta: int) -> tuple[int, int, int]:
+        return tuple(max(0, min(255, int(value) + delta)) for value in color)  # type: ignore[return-value]
+
+    def _hall_room_at(self, x: int, y: int) -> Room | None:
+        """The narrow hall (map v2) this floor tile belongs to, if any."""
+
+        cache = self._room_index_cache
+        if cache is None or not (0 <= y < cache.shape[0] and 0 <= x < cache.shape[1]):
+            return None
+        index = int(cache[y, x])
+        if index < 0:
+            return None
+        room = self.sim.level.rooms[index]
+        if room.role != "corridor" or min(room.width, room.height) - 2 > 2:
+            return None
+        return room
+
     def _paint_floor_tile(self, surface: pygame.Surface, x: int, y: int) -> None:
         role = self._room_role_at(x, y)
-        base = ROLE_COLORS.get(role, ROLE_COLORS["corridor"])
-        shade = 4 if (x + y) % 2 else 0
-        color = tuple(max(0, value - shade) for value in base)
         rect = pygame.Rect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE)
-        pygame.draw.rect(surface, color, rect)
-        pygame.draw.line(surface, tuple(max(0, c - 8) for c in color), rect.topleft, rect.topright)
-        self._draw_floor_material(surface, rect, role, self._tile_hash(x, y, self.sim.seed))
         if self.sim.level.grid[y, x] == Tile.DOOR:
-            pygame.draw.rect(surface, (8, 13, 17), rect)
-            pygame.draw.rect(surface, (52, 104, 105), rect, 2)
-            pygame.draw.line(surface, CYAN, (rect.x + 4, rect.centery), (rect.right - 4, rect.centery), 1)
-            pygame.draw.rect(surface, AMBER, (rect.x + 3, rect.y + 3, 3, 3))
+            self._paint_door(surface, rect, x, y)
+            return
+        base = ROLE_COLORS.get(role, ROLE_COLORS["corridor"])
+        pygame.draw.rect(surface, base, rect)
+        self._draw_floor_material(surface, rect, role, self._tile_hash(x, y, self.sim.seed), x, y)
+        self._paint_floor_shadow(surface, rect, x, y)
 
-    def _draw_floor_material(self, surface: pygame.Surface, rect: pygame.Rect, role: str, value: int) -> None:
-        """Deterministic room-specific material language, independent of simulation."""
+    def _draw_floor_material(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        role: str,
+        value: int,
+        x: int = 0,
+        y: int = 0,
+    ) -> None:
+        """Deterministic room-specific floor material, independent of simulation."""
 
-        dark = (12, 19, 24)
+        base = ROLE_COLORS.get(role, ROLE_COLORS["corridor"])
+        shade = self._shade
         if role == "office":
-            pygame.draw.line(surface, (44, 59, 68), (rect.x, rect.centery), (rect.right, rect.centery))
-            if value % 7 == 0:
-                pygame.draw.rect(surface, (55, 71, 78), (rect.x + 4, rect.y + 4, 5, 2))
+            # Carpet tiles laid in 2x2 squares.
+            block = ((x // 2) + (y // 2)) % 2
+            pygame.draw.rect(surface, shade(base, 5 if block else -1), rect)
+            if x % 2 == 0:
+                pygame.draw.line(surface, shade(base, -9), rect.topleft, rect.bottomleft)
+            if y % 2 == 0:
+                pygame.draw.line(surface, shade(base, -9), rect.topleft, rect.topright)
+            for index in range(3):
+                bits = value >> (index * 7)
+                pygame.draw.rect(surface, shade(base, 12), (rect.x + bits % 29 + 1, rect.y + (bits >> 3) % 29 + 1, 1, 1))
         elif role == "lounge":
-            inset = rect.inflate(-5, -5)
-            pygame.draw.rect(surface, (61, 43, 64), inset, 1, border_radius=2)
-            if value % 3 == 0:
-                pygame.draw.line(surface, (78, 53, 77), inset.topleft, inset.bottomright)
+            # Warm wood planks with staggered joints.
+            for index in range(4):
+                plank = pygame.Rect(rect.x, rect.y + index * 8, TILE_SIZE, 8)
+                tone = ((value >> (index * 3)) % 5) * 2 - 4
+                pygame.draw.rect(surface, shade(base, tone + 6), plank)
+                pygame.draw.line(surface, shade(base, -10), plank.bottomleft, (plank.right - 1, plank.bottom - 1))
+                joint = (value >> (index * 4 + 2)) % TILE_SIZE
+                pygame.draw.line(surface, shade(base, -12), (plank.x + joint, plank.y), (plank.x + joint, plank.bottom - 1))
         elif role == "lab":
-            pygame.draw.rect(surface, (54, 73, 75), rect.inflate(-4, -4), 1)
-            pygame.draw.circle(surface, (76, 103, 103), (rect.x + 6, rect.y + 6), 1)
+            # Clean vinyl tiles with bright grout.
+            pygame.draw.rect(surface, shade(base, 9), rect)
+            pygame.draw.rect(surface, shade(base, 24), rect, 1)
+            pygame.draw.line(surface, shade(base, 16), (rect.centerx, rect.y), (rect.centerx, rect.bottom - 1))
+            pygame.draw.line(surface, shade(base, 16), (rect.x, rect.centery), (rect.right - 1, rect.centery))
+            if value % 6 == 0:
+                pygame.draw.circle(surface, (70, 120, 122), (rect.x + 8, rect.y + 8), 2, 1)
         elif role == "server":
-            for offset in (7, 15, 23):
-                pygame.draw.line(surface, (22, 30, 44), (rect.x + offset, rect.y + 3), (rect.x + offset, rect.bottom - 3))
-            if value % 5 == 0:
-                pygame.draw.rect(surface, VIOLET, (rect.x + 4, rect.bottom - 5, 5, 1))
+            # Raised floor panels with perforations and an occasional cable tray.
+            pygame.draw.rect(surface, shade(base, 3), rect)
+            pygame.draw.rect(surface, shade(base, -12), rect, 1)
+            pygame.draw.rect(surface, shade(base, 10), rect.inflate(-4, -4), 1)
+            for px in range(rect.x + 7, rect.right - 4, 6):
+                for py in range(rect.y + 7, rect.bottom - 4, 6):
+                    surface.set_at((px, py), shade(base, -14))
+            if value % 7 == 0:
+                pygame.draw.rect(surface, (84, 62, 140), (rect.x + 4, rect.bottom - 6, 10, 2))
         elif role == "security":
-            for offset in range(-16, 48, 10):
-                pygame.draw.line(surface, (78, 48, 43), (rect.x + offset, rect.bottom), (rect.x + offset + 10, rect.y), 2)
+            # Dark anti-static tiles with a diagonal tread.
+            pygame.draw.rect(surface, shade(base, 2), rect)
+            pygame.draw.rect(surface, shade(base, -10), rect, 1)
+            for offset in range(-24, 32, 8):
+                pygame.draw.line(surface, shade(base, 7), (rect.x + offset, rect.bottom - 2), (rect.x + offset + 24, rect.y + 2))
         elif role == "vault":
-            pygame.draw.rect(surface, (75, 66, 39), rect.inflate(-6, -6), 1)
-            pygame.draw.circle(surface, (113, 91, 43), rect.center, 2, 1)
+            # Heavy riveted plates.
+            pygame.draw.rect(surface, shade(base, 6), rect)
+            pygame.draw.rect(surface, shade(base, -12), rect, 2)
+            pygame.draw.rect(surface, shade(base, 16), rect.inflate(-6, -6), 1)
+            for cx, cy in ((5, 5), (26, 5), (5, 26), (26, 26)):
+                pygame.draw.circle(surface, (120, 104, 62), (rect.x + cx, rect.y + cy), 1)
         elif role == "utility":
-            pygame.draw.line(surface, (60, 65, 62), (rect.x + 4, rect.y + 4), (rect.right - 4, rect.bottom - 4))
-            pygame.draw.circle(surface, dark, (rect.right - 6, rect.y + 6), 2)
+            # Diamond tread plate.
+            pygame.draw.rect(surface, shade(base, 3), rect)
+            for row in range(4):
+                for column in range(4):
+                    px, py = rect.x + column * 8 + 2, rect.y + row * 8 + 3
+                    if (row + column) % 2:
+                        pygame.draw.line(surface, shade(base, 16), (px, py + 3), (px + 4, py))
+                    else:
+                        pygame.draw.line(surface, shade(base, 16), (px, py), (px + 4, py + 3))
+            pygame.draw.rect(surface, shade(base, -9), rect, 1)
         elif role == "extraction":
-            pygame.draw.circle(surface, (39, 77, 65), rect.center, 10, 1)
+            # Pad tiles with chevrons pointing to the relay.
+            pygame.draw.rect(surface, shade(base, 4), rect)
+            pygame.draw.rect(surface, shade(base, 16), rect, 1)
+            pygame.draw.lines(surface, (54, 112, 86), False, ((rect.x + 10, rect.y + 10), (rect.centerx, rect.centery), (rect.x + 10, rect.bottom - 10)), 2)
         else:
-            pygame.draw.line(surface, (49, 57, 64), (rect.centerx, rect.y), (rect.centerx, rect.bottom))
-            if value % 4 == 0:
-                pygame.draw.polygon(surface, (57, 69, 74), ((rect.x + 4, rect.centery), (rect.x + 10, rect.y + 10), (rect.x + 10, rect.bottom - 10)))
-        if value % 17 == 0:
-            pygame.draw.rect(surface, (88, 95, 89), (rect.x + 5, rect.y + 8, 2, 1))
+            # Halls: polished concrete in 2x2 slabs.
+            pygame.draw.rect(surface, shade(base, 2 if (x + y) % 2 else 0), rect)
+            if x % 2 == 0:
+                pygame.draw.line(surface, shade(base, -8), rect.topleft, rect.bottomleft)
+            if y % 2 == 0:
+                pygame.draw.line(surface, shade(base, -8), rect.topleft, rect.topright)
+            if value % 11 == 0:
+                pygame.draw.line(surface, shade(base, 9), (rect.x + 6, rect.y + 20), (rect.x + 13, rect.y + 17))
+            hall = self._hall_room_at(x, y)
+            if hall is not None:
+                self._paint_hall_markings(surface, rect, hall, x, y)
 
-    def _draw_walls(self) -> None:
-        _, walls = self._ensure_terrain_cache()
-        self.logical.blit(walls, self._terrain_origin())
+    def _paint_hall_markings(self, surface: pygame.Surface, rect: pygame.Rect, hall: Room, x: int, y: int) -> None:
+        """Centre dashes and amber safety edges that read as a corridor."""
+
+        edge = (112, 96, 52)
+        dash = (88, 104, 110)
+        horizontal = hall.width >= hall.height
+        inner = (hall.height if horizontal else hall.width) - 2
+        if horizontal:
+            if inner == 2 and y == hall.y + 1 and x % 2 == 0:
+                pygame.draw.line(surface, dash, (rect.x + 4, rect.bottom - 1), (rect.x + 26, rect.bottom - 1), 2)
+            elif inner == 1 and x % 2 == 0:
+                pygame.draw.line(surface, dash, (rect.x + 6, rect.centery), (rect.x + 24, rect.centery), 1)
+            if not self._tile_open(x, y - 1):
+                pygame.draw.line(surface, edge, (rect.x, rect.y + 11), (rect.right - 1, rect.y + 11))
+            if not self._tile_open(x, y + 1):
+                pygame.draw.line(surface, edge, (rect.x, rect.bottom - 4), (rect.right - 1, rect.bottom - 4))
+        else:
+            if inner == 2 and x == hall.x + 1 and y % 2 == 0:
+                pygame.draw.line(surface, dash, (rect.right - 1, rect.y + 4), (rect.right - 1, rect.y + 26), 2)
+            elif inner == 1 and y % 2 == 0:
+                pygame.draw.line(surface, dash, (rect.centerx, rect.y + 6), (rect.centerx, rect.y + 24), 1)
+            if not self._tile_open(x - 1, y):
+                pygame.draw.line(surface, edge, (rect.x + 4, rect.y), (rect.x + 4, rect.bottom - 1))
+            if not self._tile_open(x + 1, y):
+                pygame.draw.line(surface, edge, (rect.right - 5, rect.y), (rect.right - 5, rect.bottom - 1))
+
+    def _shadow_strip(self, size: tuple[int, int], vertical_fade: bool, strength: int) -> pygame.Surface:
+        key = (size, vertical_fade, strength)
+        cached = self._shadow_strips.get(key)
+        if cached is not None:
+            return cached
+        strip = pygame.Surface(size, pygame.SRCALPHA)
+        steps = size[1] if vertical_fade else size[0]
+        for index in range(steps):
+            alpha = int(strength * (1.0 - index / steps) ** 1.6)
+            if vertical_fade:
+                pygame.draw.line(strip, (0, 0, 0, alpha), (0, index), (size[0] - 1, index))
+            else:
+                pygame.draw.line(strip, (0, 0, 0, alpha), (index, 0), (index, size[1] - 1))
+        self._shadow_strips[key] = strip
+        return strip
+
+    def _paint_floor_shadow(self, surface: pygame.Surface, rect: pygame.Rect, x: int, y: int) -> None:
+        """Contact shadow under the wall faces and along the side walls."""
+
+        if not self._tile_open(x, y - 1):
+            surface.blit(self._shadow_strip((TILE_SIZE, 10), True, 150), rect.topleft)
+        if not self._tile_open(x - 1, y):
+            surface.blit(self._shadow_strip((5, TILE_SIZE), False, 110), rect.topleft)
+        if not self._tile_open(x + 1, y):
+            surface.blit(pygame.transform.flip(self._shadow_strip((5, TILE_SIZE), False, 90), True, False), (rect.right - 5, rect.y))
+
+    def _paint_door(self, surface: pygame.Surface, rect: pygame.Rect, x: int, y: int) -> None:
+        """An open sliding door: threshold plate, retracted leaves and jambs."""
+
+        metal = (78, 94, 102)
+        jamb = (104, 121, 128)
+        pygame.draw.rect(surface, (21, 29, 35), rect)
+        vertical_passage = self._tile_open(x, y - 1) and self._tile_open(x, y + 1)
+        grid = self.sim.level.grid
+        if vertical_passage:
+            pygame.draw.line(surface, (40, 52, 58), (rect.x, rect.centery), (rect.right - 1, rect.centery))
+            for row in range(rect.y + 5, rect.bottom - 4, 6):
+                pygame.draw.line(surface, (31, 41, 47), (rect.x + 2, row), (rect.right - 3, row))
+            left_wall = not self._tile_open(x - 1, y)
+            right_wall = not self._tile_open(x + 1, y)
+            if left_wall:
+                pygame.draw.rect(surface, metal, (rect.x + 3, rect.centery - 3, 6, 6))
+                pygame.draw.rect(surface, jamb, (rect.x, rect.y, 3, TILE_SIZE))
+                pygame.draw.rect(surface, GREEN, (rect.x, rect.y + 3, 3, 3))
+            if right_wall:
+                pygame.draw.rect(surface, metal, (rect.right - 9, rect.centery - 3, 6, 6))
+                pygame.draw.rect(surface, jamb, (rect.right - 3, rect.y, 3, TILE_SIZE))
+                pygame.draw.rect(surface, GREEN, (rect.right - 3, rect.y + 3, 3, 3))
+            if grid[y, max(0, x - 1)] == Tile.DOOR or grid[y, min(grid.shape[1] - 1, x + 1)] == Tile.DOOR:
+                pygame.draw.line(surface, CYAN, (rect.x, rect.centery + 3), (rect.right - 1, rect.centery + 3))
+        else:
+            pygame.draw.line(surface, (40, 52, 58), (rect.centerx, rect.y), (rect.centerx, rect.bottom - 1))
+            for column in range(rect.x + 5, rect.right - 4, 6):
+                pygame.draw.line(surface, (31, 41, 47), (column, rect.y + 2), (column, rect.bottom - 3))
+            top_wall = not self._tile_open(x, y - 1)
+            bottom_wall = not self._tile_open(x, y + 1)
+            if top_wall:
+                pygame.draw.rect(surface, metal, (rect.centerx - 3, rect.y + 3, 6, 6))
+                pygame.draw.rect(surface, jamb, (rect.x, rect.y, TILE_SIZE, 3))
+                pygame.draw.rect(surface, GREEN, (rect.x + 3, rect.y, 3, 3))
+            if bottom_wall:
+                pygame.draw.rect(surface, metal, (rect.centerx - 3, rect.bottom - 9, 6, 6))
+                pygame.draw.rect(surface, jamb, (rect.x, rect.bottom - 3, TILE_SIZE, 3))
+                pygame.draw.rect(surface, GREEN, (rect.x + 3, rect.bottom - 3, 3, 3))
+            if grid[max(0, y - 1), x] == Tile.DOOR or grid[min(grid.shape[0] - 1, y + 1), x] == Tile.DOOR:
+                pygame.draw.line(surface, CYAN, (rect.centerx + 3, rect.y), (rect.centerx + 3, rect.bottom - 1))
+
+    def _glow_surface(self, color: tuple[int, int, int], radius: int) -> pygame.Surface:
+        key = (color, radius)
+        cached = self._glow_cache.get(key)
+        if cached is not None:
+            return cached
+        glow = pygame.Surface((radius * 2, radius * 2)).convert()
+        glow.fill((0, 0, 0))
+        steps = 12
+        for index in range(steps):
+            fraction = (index + 1) / steps
+            level = fraction**1.7
+            tint = tuple(int(channel * level) for channel in color)
+            pygame.draw.circle(glow, tint, (radius, radius), max(1, int(radius * (1.0 - index / steps))))
+        self._glow_cache[key] = glow
+        return glow
+
+    def _paint_ceiling_lights(self, floor: pygame.Surface) -> None:
+        """Bake soft pools of ceiling light into each room and along the halls."""
+
+        light_colors = {
+            "office": (26, 28, 24),
+            "lounge": (30, 22, 16),
+            "lab": (18, 32, 34),
+            "server": (18, 14, 34),
+            "security": (34, 12, 14),
+            "vault": (32, 26, 10),
+            "utility": (22, 24, 18),
+            "extraction": (12, 34, 22),
+            "corridor": (22, 26, 28),
+        }
+        for room in self.sim.level.rooms:
+            inner_w, inner_h = room.width - 2, room.height - 2
+            if inner_w <= 0 or inner_h <= 0:
+                continue
+            color = light_colors.get(room.role, light_colors["corridor"])
+            points: list[tuple[float, float]] = []
+            if room.role == "corridor" and min(inner_w, inner_h) <= 2:
+                horizontal = inner_w >= inner_h
+                length = inner_w if horizontal else inner_h
+                for step in range(2, length, 6):
+                    if horizontal:
+                        points.append((room.x + 1 + step + 0.5, room.y + 1 + inner_h / 2))
+                    else:
+                        points.append((room.x + 1 + inner_w / 2, room.y + 1 + step + 0.5))
+            elif inner_w * inner_h >= 40:
+                if inner_w >= inner_h:
+                    points = [(room.x + 1 + inner_w * f, room.y + 1 + inner_h / 2) for f in (0.28, 0.72)]
+                else:
+                    points = [(room.x + 1 + inner_w / 2, room.y + 1 + inner_h * f) for f in (0.28, 0.72)]
+            else:
+                points = [(room.x + 1 + inner_w / 2, room.y + 1 + inner_h / 2)]
+            radius = 64 if room.role == "corridor" else 84
+            glow = self._glow_surface(color, radius)
+            floor.set_clip(pygame.Rect((room.x + 1) * TILE_SIZE, (room.y + 1) * TILE_SIZE, inner_w * TILE_SIZE, inner_h * TILE_SIZE))
+            for px, py in points:
+                floor.blit(glow, (int(px * TILE_SIZE) - radius, int(py * TILE_SIZE) - radius), special_flags=pygame.BLEND_RGB_ADD)
+            floor.set_clip(None)
 
     def _paint_wall_tile(self, surface: pygame.Surface, x: int, y: int) -> None:
+        """Walls read as built structure: a dark cap with lit trim on every
+        edge that meets a floor, and a panelled front face wherever the room
+        below can see the wall."""
+
         rect = pygame.Rect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE)
-        pygame.draw.rect(surface, (12, 19, 25), rect)
-        pygame.draw.rect(surface, (25, 39, 47), (rect.x, rect.y, 32, 9))
-        pygame.draw.line(surface, (56, 92, 101), rect.topleft, rect.topright)
-        pygame.draw.line(surface, (5, 9, 13), rect.bottomleft, rect.bottomright, 2)
-        role = self._room_role_at(x, y)
+        north, south = self._tile_open(x, y - 1), self._tile_open(x, y + 1)
+        west, east = self._tile_open(x - 1, y), self._tile_open(x + 1, y)
         detail = self._tile_hash(x, y, self.sim.seed)
+        rows, columns = self.sim.level.grid.shape
+        outer = x == 0 or y == 0 or x == columns - 1 or y == rows - 1
+        cap = (13, 19, 24) if outer else (19, 27, 33)
+        pygame.draw.rect(surface, cap, rect)
+        if not (north or south or west or east):
+            # Solid mass: a faint roof hatch.
+            for offset in range(-24, 32, 12):
+                pygame.draw.line(surface, self._shade(cap, 5), (rect.x + offset, rect.bottom - 1), (rect.x + offset + 31, rect.y))
+        else:
+            pygame.draw.rect(surface, self._shade(cap, 7), rect.inflate(-8, -8), 1)
+        trim = (66, 98, 108)
+        if north:
+            pygame.draw.line(surface, trim, rect.topleft, (rect.right - 1, rect.y), 2)
+        if west:
+            pygame.draw.line(surface, trim, rect.topleft, (rect.x, rect.bottom - 1), 2)
+        if east:
+            pygame.draw.line(surface, trim, (rect.right - 2, rect.y), (rect.right - 2, rect.bottom - 1), 2)
+        if not south:
+            return
+        role = self._room_role_at(x, y + 1)
         accent = {
             "lab": CYAN,
             "server": VIOLET,
             "security": RED,
             "vault": AMBER,
             "extraction": GREEN,
-        }.get(role, (51, 77, 83))
-        pygame.draw.rect(surface, accent, (rect.x + 4, rect.y + 9, 24, 1))
-        if detail % 5 == 0:
-            pygame.draw.rect(surface, (7, 12, 16), (rect.x + 7, rect.y + 14, 18, 9), border_radius=1)
-            for offset in (10, 15, 20):
-                pygame.draw.line(surface, (48, 67, 72), (rect.x + offset, rect.y + 16), (rect.x + offset, rect.y + 21))
+        }.get(role, (88, 120, 128))
+        face_top = rect.y + 11
+        face_color = self._shade(ROLE_COLORS.get(role, ROLE_COLORS["corridor"]), 18)
+        face = pygame.Rect(rect.x, face_top, TILE_SIZE, rect.bottom - face_top)
+        pygame.draw.rect(surface, face_color, face)
+        pygame.draw.line(surface, (6, 9, 12), (rect.x, face_top - 1), (rect.right - 1, face_top - 1))
+        pygame.draw.line(surface, self._shade(face_color, 26), (rect.x, face_top), (rect.right - 1, face_top))
+        if west:
+            pygame.draw.line(surface, trim, (rect.x, face_top), (rect.x, rect.bottom - 1), 2)
+        if east:
+            pygame.draw.line(surface, trim, (rect.right - 2, face_top), (rect.right - 2, rect.bottom - 1), 2)
+        # Panel seams, baseboard and an accent light strip.
+        if (x + detail) % 2 == 0:
+            pygame.draw.line(surface, self._shade(face_color, -14), (rect.x + 1, face_top + 3), (rect.x + 1, rect.bottom - 5))
+        pygame.draw.rect(surface, (12, 17, 21), (rect.x, rect.bottom - 4, TILE_SIZE, 4))
+        dim_accent = tuple(int(c * 0.55) for c in accent)
+        pygame.draw.line(surface, dim_accent, (rect.x, face_top + 5), (rect.right - 1, face_top + 5))
+        if detail % 9 == 0:
+            screen = pygame.Rect(rect.x + 7, face_top + 7, 18, 9)
+            pygame.draw.rect(surface, (9, 14, 18), screen)
+            pygame.draw.rect(surface, tuple(int(c * 0.7) for c in accent), screen.inflate(-4, -4))
+        elif detail % 11 == 0:
+            for row in range(face_top + 8, face_top + 15, 2):
+                pygame.draw.line(surface, (26, 34, 40), (rect.x + 9, row), (rect.x + 22, row))
+        elif detail % 13 == 0 and role == "corridor":
+            pygame.draw.rect(surface, (176, 44, 52), (rect.x + 22, face_top + 6, 4, 9), border_radius=1)
         elif detail % 7 == 0:
-            pygame.draw.rect(surface, (42, 53, 57), (rect.x + 6, rect.y + 14, 20, 7), 1)
-            pygame.draw.rect(surface, accent, (rect.x + 9, rect.y + 16, 5, 2))
+            pygame.draw.rect(surface, accent, (rect.x + 13, face_top + 2, 6, 2))
+
+    def _draw_walls(self) -> None:
+        _, walls = self._ensure_terrain_cache()
+        self.logical.blit(walls, self._terrain_origin())
 
     def _draw_props(self) -> None:
         for prop in sorted(self.sim.level.props, key=lambda item: (item.tile_y + item.height, item.tile_x)):
@@ -2395,7 +2687,13 @@ class GhostlineRenderer:
         sx = (width - 6) / self.sim.level.grid.shape[1]
         sy = (height - 6) / self.sim.level.grid.shape[0]
         for room in self.sim.level.rooms:
-            rect = pygame.Rect(x0 + 3 + room.x * sx, y0 + 3 + room.y * sy, max(1, room.width * sx), max(1, room.height * sy))
+            # Interiors only, so walls read as gaps between rooms and halls.
+            rect = pygame.Rect(
+                x0 + 3 + (room.x + 1) * sx,
+                y0 + 3 + (room.y + 1) * sy,
+                max(1, (room.width - 2) * sx),
+                max(1, (room.height - 2) * sy),
+            )
             pygame.draw.rect(self.logical, MINIMAP_ROLE_COLORS.get(room.role, (46, 53, 62)), rect)
         ex = x0 + 3 + self.sim.level.extraction[0] / TILE_SIZE * sx
         ey = y0 + 3 + self.sim.level.extraction[1] / TILE_SIZE * sy
