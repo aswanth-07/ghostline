@@ -182,7 +182,7 @@ test('the AI record and personal-best key follow the layout', () => {
   assert.equal(aiRecord(measured, false).layout, 'v1');
   assert.equal(aiRecord(randomMap(3, 11), true), null);
   assert.equal(aiRecord(null, true), null);
-  assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:heist-1`);
+  assert.equal(bestKey(map, true), `${map.tier}:${map.seed}:heist-2`);
   assert.notEqual(bestKey(randomMap(map.tier, map.seed), true), bestKey(map, true), 'a custom run never counts as a campaign clear');
   assert.equal(bestKey(map, false), `${map.tier}:${map.seed}:v1`);
 });

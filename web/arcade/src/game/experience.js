@@ -2,9 +2,15 @@ import { TIERS } from '../core/config.js';
 import { TACTICAL_SPECS } from './tactical.js';
 
 export const SHOWCASE_ID = 'core';
-// A custom run at the same numeric seed must never advance the campaign.
+// Rename this whenever the buildings change, so a best time is only ever
+// compared with runs through the same floors.
+export const HEIST_LAYOUT = 'heist-2';
+const EARLIER_HEISTS = ['heist-1'];
+// A custom run at the same numeric seed must never advance the campaign. A
+// sector cleared in an earlier edition of its building stays cleared.
 export function campaign(store, maps) {
-  const cleared = maps.filter(m => store.best(bestKey(m, true)));
+  const cleared = maps.filter(m => store.best(bestKey(m, true))
+    || EARLIER_HEISTS.some(layout => store.best(`${m.tier}:${m.seed}:${layout}`)));
   return { next: maps.find(m => !cleared.includes(m)) || maps[0], cleared: cleared.length };
 }
 export const RANKS = ['S', 'A', 'B', 'C', 'D'];
@@ -24,7 +30,7 @@ export function aiRecord(map, tactical) {
 
 // Personal-best storage key: one entry per sector seed and layout.
 export function bestKey(map, tactical) {
-  return `${map.tier}:${map.seed}:${tactical ? (map.id === 'random' ? 'heist-1-custom' : 'heist-1') : 'v1'}`;
+  return `${map.tier}:${map.seed}:${tactical ? (map.id === 'random' ? `${HEIST_LAYOUT}-custom` : HEIST_LAYOUT) : 'v1'}`;
 }
 
 // Security a sector deploys, from the same spec tables the generators use.

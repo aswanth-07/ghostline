@@ -73,7 +73,8 @@ test('Core keeps the approved floor plan tile for tile', () => {
     }
   }
   assert.deepEqual(floor, want.floor);
-  assert.deepEqual(level.props.map((p) => [p.tileX, p.tileY, p.width, p.height]), want.props);
+  const props = level.props.map((p) => [p.tileX, p.tileY, p.width, p.height]);
+  assert.deepEqual(props.slice(0, want.props.length), want.props, 'later cover is added after the approved fixtures, never in place of them');
   assert.deepEqual(heist.keys.map((t) => worldToTile(t.position)), want.keys);
   assert.deepEqual(worldToTile(heist.vault.position), want.vault);
   assert.deepEqual(worldToTile(level.spawn), want.spawn);
@@ -116,11 +117,45 @@ test('every sector has its own building, and fresh seeds change it without losin
       assert.equal(checkFacility(level), null);
       floors.add(Buffer.from(level.grid.cells).toString('base64'));
       assert.ok(level.rooms.some((r) => r.role === 'vault') && level.rooms.some((r) => r.role === 'extraction'));
-      assert.equal(level.heist.routes.length, map.tier >= 4 ? 2 : 1, 'deep sectors keep two independent escapes');
+      assert.equal(level.heist.routes.length, 2, 'every sector keeps two independent escapes');
     }
     assert.equal(floors.size, 40, `${map.id} fresh seeds are all different buildings`);
   }
   assert.ok(names.size >= 40, 'rooms are named places, not numbers');
+});
+
+// A guard five tiles off has a clear view. Count the steps to the nearest tile
+// it cannot see, if it stands still, averaged over every floor tile.
+function stepsToCover(sim, id) {
+  const { grid, roomOf } = sim.level;
+  const open = (x, y) => grid.inside(x, y) && !grid.get(x, y) && !sim.isBlocked(x, y);
+  const sees = (a, b) => sim.lineOfSight(...tileCenter(...a), ...tileCenter(...b));
+  let sum = 0, n = 0;
+  for (let y = 0; y < grid.height; y++) for (let x = 0; x < grid.width; x++) {
+    if (!open(x, y) || (id !== undefined && roomOf[y * grid.width + x] !== id)) continue;
+    for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [4, -4], [-4, 4], [-4, -4]]) {
+      const guard = [x + dx, y + dy];
+      if (!open(...guard) || !sees([x, y], guard)) continue;
+      const queue = [[x, y, 0]], seen = new Set([`${x},${y}`]);
+      for (const [u, v, d] of queue) {
+        if (!sees(guard, [u, v])) { sum += d; n++; break; }
+        for (const [i, j] of [[u + 1, v], [u - 1, v], [u, v + 1], [u, v - 1]]) {
+          if (open(i, j) && !seen.has(`${i},${j}`)) { seen.add(`${i},${j}`); queue.push([i, j, d + 1]); }
+        }
+      }
+    }
+  }
+  return sum / n;
+}
+
+test('a spotted runner always has cover nearby, above all in the exit room', () => {
+  for (const map of MAPS) {
+    const sim = mission(map.tier);
+    const steps = stepsToCover(sim);
+    assert.ok(steps < 4.5, `${map.id} takes ${steps.toFixed(2)} steps to break sight`);
+    const exit = stepsToCover(sim, sim.level.rooms.find((r) => r.role === 'extraction').roomId);
+    assert.ok(exit < 5, `${map.id} exit takes ${exit.toFixed(2)} steps to break sight`);
+  }
 });
 
 test('a fresh layout is the same for everybody who enters the seed', () => {
@@ -575,6 +610,9 @@ test('the campaign moves on only for signature clears and survives a reload', ()
     store.recordRun(bestKey(randomMap(1, MAPS[0].seed), true), win, 'A');
     store.recordRun(bestKey(MAPS[0], false), win, 'A');
     assert.equal(campaign(store, MAPS).cleared, 0, 'custom and benchmark runs do not count');
+    store.recordRun(`${MAPS[0].tier}:${MAPS[0].seed}:heist-1`, win, 'A');
+    assert.deepEqual(campaign(new Store(), MAPS), { next: MAPS[1], cleared: 1 }, 'a clear of the earlier building still counts');
+    assert.equal(store.best(bestKey(MAPS[0], true)), null, 'but its time is not compared with the new one');
     store.recordRun(bestKey(MAPS[0], true), win, 'A');
     assert.deepEqual(campaign(new Store(), MAPS), { next: MAPS[1], cleared: 1 });
     for (const m of MAPS) store.recordRun(bestKey(m, true), win, 'B');

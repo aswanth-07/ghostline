@@ -10,16 +10,16 @@ The browser studio presents the unchanged deterministic simulation in an Archite
 
 | Sector | Facility | Level | Seed | Recorded v1 run | Tactical AI run |
 |---|---|---:|---:|---|---|
-| 01 | Skyline Offices | 1 | 1,000,001 | success, 19.2 s | success, 29.1 s |
+| 01 | Skyline Offices | 1 | 1,000,001 | success, 19.2 s | success, 24.1 s |
 | 02 | Signal Concourse (`neon`) | 2 | 1,008,017 | success, 17.4 s | success, 45.7 s |
-| 03 | Botanical Lab (`greenhouse`) | 3 | 1,016,006 | success, 23.4 s | success, 55.3 s |
-| 04 | Cryo Vault | 4 | 1,024,014 | success, 25.5 s | success, 90.5 s |
-| 05 | Ember Foundry | 5 | 1,032,013 | success, 28.8 s | success, 92.9 s |
-| 06 | Ghostline Core | 6 | 1,040,011 | success, 29.9 s | success, 131.2 s |
+| 03 | Botanical Lab (`greenhouse`) | 3 | 1,016,006 | success, 23.4 s | success, 50.1 s |
+| 04 | Cryo Vault | 4 | 1,024,014 | success, 25.5 s | success, 83.8 s |
+| 05 | Ember Foundry | 5 | 1,032,013 | success, 28.8 s | success, 107.0 s |
+| 06 | Ghostline Core | 6 | 1,040,011 | success, 29.9 s | success, 151.5 s |
 
 The contracts come from the validation seed namespace. `scripts/select_web_showcase.py` runs the ONNX policy over validation seeds for one level and prints each outcome; the sectors were chosen from those runs. A separate Random facility section generates a facility at any level. The agent is not guaranteed to succeed there, and the page says so.
 
-The Tactical column is the same policy on each sector's signature heist. It was never trained on these layouts. A time appears on a sector card only when that run extracted, and a test replays all six through the browser session and requires each to match. Human challenge comes first, so a sector may ship without an AI record. `node web/arcade/tools/tactical-eval.mjs --seeds 20` runs the policy headless on the six sectors plus 20 other seeds per level. It extracts on 113 of 120: every seed on Levels 1, 2, 3 and 5, 18 of 20 on Level 4 and 15 of 20 on Level 6, averaging 8.1 detections and 0.5 lost integrity. With `--v1` the same seeds give 119 of 120 on the benchmark layouts, and the six sectors reproduce their recorded times.
+The Tactical column is the same policy on each sector's signature heist. It was never trained on these layouts. A time appears on a sector card only when that run extracted, and a test replays all six through the browser session and requires each to match. Human challenge comes first, so a sector may ship without an AI record. `node web/arcade/tools/tactical-eval.mjs --seeds 20` runs the policy headless on the six sectors plus 20 other seeds per level. It extracts on 114 of 120: every seed on Levels 1 and 2, 19 of 20 on Levels 3 and 4, and 18 of 20 on Levels 5 and 6, averaging 7.8 detections and 0.5 lost integrity. With `--v1` the same seeds give 119 of 120 on the benchmark layouts, and the six sectors reproduce their recorded times.
 
 ### The Tactical heist
 
@@ -27,11 +27,11 @@ Each sector is one recognisable building (`src/game/facilities.js`). The signatu
 
 | Sector | Building | Keys | Guards | Cameras | Pulses | Drone at | Starred key, for 12 s | Par |
 |---|---|---:|---:|---:|---:|---:|---|---:|
-| Skyline Offices | Twin towers joined by skybridges, exit by helipad | 1 | 1 | 1 | 1 | none | none | 40 s |
-| Signal Concourse | Broadcast rings around a transmitter vault | 2 | 2 | 2 | 1 | none | Every camera goes dark | 58 s |
+| Skyline Offices | Twin towers joined by skybridges, exit by helipad from the gap or the far stair | 1 | 1 | 1 | 1 | none | none | 40 s |
+| Signal Concourse | Broadcast rings around a transmitter vault, with two outer feeds | 2 | 2 | 2 | 1 | none | Every camera goes dark | 58 s |
 | Botanical Lab | Glasshouse petals around a seed vault | 3 | 3 | 3 | 2 | none | Nearby guards cannot use radio | 75 s |
-| Cryo Vault | A snowflake of cold stores with side barbs | 4 | 4 | 4 | 2 | 90 trace | The response drone cannot launch | 98 s |
-| Ember Foundry | Meshing gears, a smelter and open loading bays | 4 | 6 | 4 | 2 | 84 trace | The freight crossing goes unwatched | 120 s |
+| Cryo Vault | A snowflake of cold stores with side barbs and back passages | 4 | 4 | 4 | 2 | 90 trace | The response drone cannot launch | 98 s |
+| Ember Foundry | Meshing gears, a smelter and loading bays linked at the back | 4 | 6 | 4 | 2 | 84 trace | The freight crossing goes unwatched | 120 s |
 | Ghostline Core | Four wings around an octagonal vault, 112 by 64 tiles | 4 | 7 | 4 | 2 | 74 trace | Cameras stop sending guards and radios jam | 135 s |
 
 Rules that differ from the v1 benchmark:
@@ -43,9 +43,9 @@ Rules that differ from the v1 benchmark:
 - Guards search the place where the runner was last seen and never track through walls. From Level 4 interceptors head for a point between that report and the next objective. Full trace adds one more search response.
 - Pushing straight into a single-tile wall lip slides the runner past it, for people and the policy alike.
 
-Every accepted layout passes the same checks: all floor is reachable, spawn and exit are outside every camera sweep, each key and the vault have at least two approaches outside every sweep, patrol posts are clear, and sectors 4 to 6 keep a second escape route after the first is walled off. A seed that fails is redrawn deterministically up to eight times, then falls back to the signature map. `node web/arcade/tools/heist-check.mjs 10000` audits 10,000 layouts across all six sectors: every one passes, all 10,000 floor plans are different, 243 needed a redraw and none fell back.
+Every accepted layout passes the same checks: all floor is reachable, spawn and exit are outside every camera sweep, each key and the vault have at least two approaches outside every sweep, patrol posts are clear, and every sector keeps a second escape route after the first is walled off. Large rooms and exits carry loose cover: on the signature maps a runner five tiles from a guard averages under 4.5 steps to break its sight, and under 5 in the exit room. A seed that fails is redrawn deterministically up to eight times, then falls back to the signature map. `node web/arcade/tools/heist-check.mjs 10000` audits 10,000 layouts across all six sectors: every one passes, all 10,000 floor plans are different, 235 needed a redraw and none fell back.
 
-The same tool scripts four strategies that know the whole map and ignore every guard. They compare rules and resources and say nothing about how often people win. Over 40 Core layouts, walking escapes 0 times, holding dash 20, spending pulses on the first keys 27, and saving them for the last key and the vault 31.
+The same tool scripts four strategies that know the whole map and ignore every guard. They compare rules and resources and say nothing about how often people win. Over 40 Core layouts, walking escapes 0 times, holding dash 22, spending pulses on the first keys 29, and saving them for the last key and the vault 30.
 
 Themes, lighting, sprites, particles and sound are presentation only. They never enter the simulation or the observation.
 
@@ -99,13 +99,13 @@ How the AI works is addressable at `/#research`. It presents the held-out result
 - Settings (sound, effects and music volume, screen shake, reduced motion, CRT, ghost racing) and personal bests per sector and layout stay in `localStorage` with an in-memory fallback when storage is unavailable. Data saved by earlier releases still loads.
 - A mission opens with a briefing card (objective, threat intel taken from the level's spec, controls) that holds the simulation until it is dismissed; Watch AI and `?debug=1` sessions dismiss it after a countdown. `Esc` or `P` opens a pause menu with Resume, Restart, Sectors, Settings, Controls, and Quit to title.
 - Results show duration, data secured, detections, max trace, damage, pulses, a rank from S to D, and a route replay with a time slider that marks keys, the alarm, the vault, sightings and hits. Heists add keys, sightings before the alarm, and the time to the alarm, the vault and the exit. A run starts at 100 points and loses up to 25 for time beyond the sector par, up to 30 for detections, 15 per lost integrity and 10 for a lockdown. The vault alarm costs nothing. Benchmark runs keep the recorded AI time as par.
-- Campaign clears count only signature heists. Custom seeds, v1 runs and earlier Tactical layouts keep separate records (`heist-1`, `heist-1-custom`, `v1`) and are never compared with each other.
+- Campaign clears count only signature heists. Custom seeds, v1 runs and earlier Tactical layouts keep separate records (`heist-2`, `heist-2-custom`, `heist-1`, `v1`) and are never compared with each other. A sector cleared on an earlier layout stays cleared in the campaign.
 
 ### Links and embedding
 
 - `/?map=cryo&mode=watch` opens a sector directly; `mode=play` starts the player on it. Sector ids are `skyline`, `neon`, `greenhouse`, `cryo`, `foundry` and `core`.
 - `/?level=4&seed=123456&mode=play` opens any generated contract.
-- `layout=v1` selects the benchmark layout and `layout=heist-1` the Tactical heist.
+- `layout=v1` selects the benchmark layout and `layout=heist-2` the Tactical heist. Older `heist-1` links open the current buildings.
 - `/?autoplay=1` opens the level-6 sector in watch mode.
 - Share mission uses the browser share sheet or clipboard, with a visible link fallback. It encodes the selected sector or exact generated level and seed with `mode=play`.
 - `/?embed=1` keeps the display-only portfolio message contract described in the classic section: one `ready` message, then one `run-complete` message per finished run, sent only to the resolved parent origin.

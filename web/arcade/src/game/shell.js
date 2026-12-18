@@ -10,7 +10,7 @@ import { THEMES } from '../engine/palette.js';
 import { moveFromVector } from '../engine/input.js';
 import { WorldRenderer } from './world.js';
 import { MAPS, randomMap } from './maps.js';
-import { campaign, missionGoal, SHOWCASE_ID, aiRecord, bestKey, parSeconds, playHint, threatIntel } from './experience.js';
+import { campaign, HEIST_LAYOUT, missionGoal, SHOWCASE_ID, aiRecord, bestKey, parSeconds, playHint, threatIntel } from './experience.js';
 import { ALARM_NAMES } from './security.js';
 import { sprites } from './sprites.js';
 
@@ -1519,7 +1519,7 @@ export class ArcadeShell {
     const url = new URL(location.href.startsWith('http') ? location.href : SITE);
     url.hash = '';
     url.search = map.id === 'random' ? `?level=${map.tier}&seed=${map.seed}&mode=play` : `?map=${map.id}&mode=play`;
-    url.searchParams.set('layout', this.game.tactical ? 'heist-1' : 'v1');
+    url.searchParams.set('layout', this.game.tactical ? HEIST_LAYOUT : 'v1');
     const link = url.toString();
     try {
       if (navigator.share) { await navigator.share({ title: 'Ghostline', text: `Try ${mapTitle(map)} (Level ${map.tier}) against the neural policy.`, url: link }); return; }

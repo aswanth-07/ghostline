@@ -270,7 +270,9 @@ function offices({ room, hall, pipe, mass, block, patrol, cam, rnd }) {
   hall(3, [20, 24], [25, 24]);
   hall(3, [33, 23], [42, 19]);
   pipe(3, [29, 27], [29, 31 + (rise >> 1)], [46, 31 + (rise >> 1)]);
-  if (rnd(3, 0)) hall(2, [52, 22], [52, 28]);
+  // The far tower drops its own stair to the pad, so the gap bridge is a choice.
+  const stair = 51 + rnd(3, 1);
+  hall(3, [stair, 22], [stair, 28]);
   if (rnd(2, 0)) hall(2, [29, 8 + rise], [29, 20]);
   block('console', 6, 12, 2, 3);
   block('sofa', 7, 25, 4, 1);
@@ -283,6 +285,7 @@ function offices({ room, hall, pipe, mass, block, patrol, cam, rnd }) {
   block('desk', 52, 17, 2, 3);
   block('vault_case', 27, 26, 2, 1);
   block('console', 52, 33, 3, 1);
+  block('crate', 46, 29, 2, 1);
   patrol(0, [43, 9], [49, 8], [53, 10], [52, 18], [44, 18]);
   cam(40, 11, 3.5);
   return { start: [4, 18], exit: [52, 30], keys: [[[55, 9], [54, 18], [50, 5]][tip >> 1]],
@@ -306,6 +309,10 @@ function concourse({ room, hall, mass, block, patrol, cam, rnd }) {
   hall(3, [10, y], [15, y]);
   hall(3, [56, y], [61, y]);
   for (const d of [180, 180 + (rnd(2, 1) ? 90 : 270), lean]) hall(3, at(4, d), at(r + 1, d));
+  // Two outer feeds swing off the loose ends of the arrays: a side way out of
+  // check-in past the platform, and a long way round from comms into the exit.
+  hall(3, [30, 36], at(20.5, 180 - reach), [13, 36], [7, 33], [6, 26]);
+  hall(3, [40, 6], at(20.5, -reach), [57, 6], [63, 9], [64, 16]);
   // Spokes cross between the rings where the cameras sweep.
   hall(3, at(r + 1, 208 + lean), at(20, 204 + lean));
   hall(3, at(r + 1, 152 + lean), at(20, 156 + lean));
@@ -315,6 +322,8 @@ function concourse({ room, hall, mass, block, patrol, cam, rnd }) {
   if (rnd(2, 1)) hall(2, b, [42, 37]);
   block('desk', 5, 17, 2, 3);
   block('sofa', 5, 24, 3, 1);
+  block('desk', 62, 18, 2, 2);
+  block('sofa', 62, 24, 3, 1);
   block('console', 32, 4, 7, 2);
   for (const u of [29, 34, 39]) block('sofa', u, 36, 3, 1);
   block('server', a[0] - 1, a[1], 3, 1);
@@ -336,7 +345,8 @@ function gardens({ room, hall, mass, block, patrol, cam, rnd }) {
   const n = 5 + rnd(2, 0), last = n - 1;
   const petal = (i) => 270 + spin + (i * 360) / n;
   // The service path runs outside the beds and skips one petal per seed.
-  const gap = rnd(3, 0);
+  // The exit side keeps its path, because the second way out runs along it.
+  const gap = [0, 1, n - 1][rnd(3, 0)];
   for (let i = 0; i < n; i++) if (i !== gap) fillRing(hall, at, 15, petal(i), petal(i + 1), 2 + (i & 1));
   for (let i = 0; i < n; i++) {
     const d = petal(i);
@@ -357,7 +367,9 @@ function gardens({ room, hall, mass, block, patrol, cam, rnd }) {
     for (const [r, o] of [[13, -13], [13, 13], [20, -8], [20, 8]]) if (rnd(5, (i * 3 + r + o) % 4)) block(i & 1 ? 'plant' : 'lab_bench', ...at(r, d + o), 1 + (i & 1), 1);
   }
   block('plant', 7, 41, 1, 2);
+  block('lab_bench', 10, 39, 2, 1);
   block('console', 73, 43, 2, 1);
+  block('crate', 69, 39, 2, 1);
   for (const d of [45, 165, 285]) block('vault_case', ...at(4.6, d + spin), 2, 1);
   const beat = (i) => [at(12, petal(i) - 8), at(17, petal(i) - 14), at(22, petal(i)), at(17, petal(i) + 14)];
   patrol(0, ...beat(0));
@@ -401,8 +413,13 @@ function storage({ room, hall, block, patrol, cam, rnd }) {
   // A maintenance hexagon jackets the vault. Fresh seeds freeze one side shut.
   const frozen = rnd(7, 6);
   for (let i = 0; i < 6; i++) if (i !== frozen) hall(2, at(10, i * 60), at(10, i * 60 + 60));
-  if (rnd(2, 1)) hall(2, tips[0], tips[1]);
-  if (rnd(2, 0)) hall(2, tips[2], tips[3]);
+  // A west store never has one door. It shares a bridge with its neighbour, or
+  // a barb of the entry arm runs on into its back, or both.
+  for (const [a, b, s, signature] of [[0, 1, -1, 0], [2, 3, 1, 2]]) {
+    const link = rnd(3, signature);
+    if (link < 2) hall(2, tips[a], tips[b]);
+    if (link) hall(2.4, polar(...at(15, 180), k)(barb + 2, 180 - 60 * s), [22, y + 14 * s], [tips[a][0] - 4, tips[a][1]]);
+  }
   // The cold way out skirts the east arm.
   const wide = rnd(3, 1);
   hall(3, tips[1], [75 + wide, 13], [85, 27]);
@@ -414,7 +431,9 @@ function storage({ room, hall, block, patrol, cam, rnd }) {
   });
   for (const d of [0, 120, 240]) block('vault_case', ...at(4.6, d + 60 * rnd(2, 0)), 2, 1);
   block('console', 5, 27, 2, 1);
+  block('sofa', 5, 35, 3, 1);
   block('generator', 87, 35, 2, 1);
+  block('crate', 86, 26, 2, 2);
   tips.forEach(([u, v], i) => {
     const s = i < 2 ? 1 : -1;
     patrol(i & 1, [u - 6, v], [u, v - 4 * s], [u + 6, v], [u, v + 4 * s], at(joint, arms[i]));
@@ -450,7 +469,9 @@ function foundry({ room, hall, pipe, mass, block, patrol, cam, rnd }) {
   pipe(3, [80, 31], [80, 42]);
   hall(3, [94, 16], [99, 20], [99, 26]);
   hall(3, [97, 44], [99, 41], [99, 35]);
-  if (rnd(2, 1)) pipe(3, [30, 50], [64, 50]);
+  // The service duct jogs, so nobody can watch its whole length.
+  const jog = 38 + rnd(5, 2);
+  if (rnd(2, 1)) pipe(3, [30, 50], [jog, 50], [jog, 54], [jog + 12, 54], [jog + 12, 50], [64, 50]);
   else pipe(2, [66, 20], [66, 42]);
   for (const u of [9, 18, 27]) block('generator', u, 11, 4, 4);
   block('crate', 34, 13, 3, 2);
@@ -462,8 +483,19 @@ function foundry({ room, hall, pipe, mass, block, patrol, cam, rnd }) {
   block('generator', x - 2, y + 5, 4, 2);
   block('vault_case', x - 7, y - 1, 2, 3);
   block('vault_case', x + 6, y - 1, 2, 3);
-  for (const u of [66, 74, 89]) block('crate', u, 44, 3, 2);
+  for (const u of [66, 74, 82, 89]) block('crate', u, 44, 3, 2);
   for (const u of [67, 74]) block('crate', u, 30, 3, 1);
+  block('crate', 53, 10, 3, 2);
+  block('sofa', 6, 27, 2, 1);
+  block('sofa', 6, 35, 2, 1);
+  block('console', 96, 30, 2, 3);
+  block('crate', 100, 27, 3, 1);
+  block('crate', 100, 35, 3, 1);
+  // Freight waits on alternate sides of the bays, and the keyed bay has a hatch
+  // at the back into the one beside it.
+  const bayAt = (i) => 63 + Math.round(i * 35 / bays), keyed = bays - 1 - rnd(2, 0);
+  for (let i = 0; i < bays; i++) block('crate', bayAt(i) + (i & 1 ? 0 : 3), 52, 2, 1);
+  hall(2, [bayAt(keyed - 1) + 2, 55], [bayAt(keyed) + 2, 55]);
   patrol(0, [8, 16], [16, 9], [24, 16], [33, 10], [32, 17]);
   patrol(0, [15, 47], [22, 41], [29, 48], [22, 55]);
   patrol(1, [66, 9], [80, 5], [92, 9], [84, 19], [68, 19]);
@@ -474,8 +506,7 @@ function foundry({ room, hall, pipe, mass, block, patrol, cam, rnd }) {
   cam(17, 41, 0.9);
   cam(70, 33, -0.35);
   cam(86, 28, 2.5);
-  const bay = 63 + Math.round((bays - 1 - rnd(2, 0)) * 35 / bays) + 2;
-  return { start: [4, 31], exit: [101, 31], keys: [[7, 8], [95, 6], [21, 53], [bay, 56]],
+  return { start: [4, 31], exit: [101, 31], keys: [[7, 8], [95, 6], [21, 53], [bayAt(keyed) + 2, 56]],
     center: [x, y], intercept: [98, 20], system: 2 };
 }
 
@@ -539,6 +570,22 @@ function core({ room, pipe, block, patrol, cam, rnd }) {
   room('corridor', 'Service', [100, 43, 8, 8, 2]);
   room('extraction', 'Exit', [99, 24, 12, 14, 3]);
   block('console', 103, 29, 2, 4);
+  // Loose cover for the open floors. The walls and fixtures above are the
+  // approved plan, so anything new goes here.
+  block('desk', 6, 27, 2, 1);
+  block('sofa', 6, 33, 2, 1);
+  block('crate', 28, 14, 2, 2);
+  block('crate', 37, 29, 2, 2);
+  block('crate', 63, 28, 2, 2);
+  block('vault_case', 46, 20, 3, 1);
+  block('vault_case', 48, 40, 3, 1);
+  block('crate', 86, 8, 2, 2);
+  block('crate', 79, 31, 2, 1);
+  block('crate', 73, 54, 3, 2);
+  block('crate', 80, 55, 2, 2);
+  block('desk', 21, 48, 2, 2);
+  block('lab_bench', 33, 41, 2, 1);
+  block('crate', 101, 46, 2, 1);
 
   patrol(0, [7, 11], [14, 7], [25, 8], [26, 17], [12, 17]);
   patrol(0, [13, 41], [22, 45], [20, 56], [12, 53]);
@@ -603,7 +650,7 @@ export function checkFacility(level) {
   }
 
   // Walk the shortest escape, wall it off a corridor wide, and require another
-  // way out. Both routes may share only the two end rooms.
+  // way out on every level. Both routes may share only the two end rooms.
   const vault = idx(heist.vault.position), exit = idx(extraction);
   flood(exit);
   if (distance[vault] < [0, 20, 30, 38, 52, 64, 72][level.tier]) return 'short escape';
@@ -614,17 +661,15 @@ export function checkFacility(level) {
     return route;
   };
   heist.routes = [trace()];
-  if (level.tier >= 4) {
-    for (const i of heist.routes[0].slice(12, -11)) {
-      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-        const n = i + dy * w + dx;
-        if (n >= 0 && n < cells.length) cells[n] = TILE_WALL;
-      }
+  for (const i of heist.routes[0].slice(12, -11)) {
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const n = i + dy * w + dx;
+      if (n >= 0 && n < cells.length) cells[n] = TILE_WALL;
     }
-    flood(exit);
-    if (distance[vault] < 0) return 'single escape';
-    heist.routes.push(trace());
   }
+  flood(exit);
+  if (distance[vault] < 0) return 'single escape';
+  heist.routes.push(trace());
   return null;
 }
 
