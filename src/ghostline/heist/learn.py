@@ -52,6 +52,7 @@ class Config:
     start: float = 0.0
     top: float = 9.0
     promote: float = 0.75  # share of wins near the frontier that moves it up
+    keep_every: int = 0  # also keep the agent every so many decisions, for a learning curve
     resume: str | None = None
     game: str = "heist"
     new_buildings: int = 1  # drawn per worker during every update; episodes reuse the latest 40
@@ -87,6 +88,7 @@ def train(config: Config, report: Callable[[dict[str, Any]], None] | None = None
         batch.reset(c.seed + steps)
         recent: list[dict[str, Any]] = []
         began, update, mark, first = time.time(), 0, int(ladder.frontier), steps
+        kept = steps // c.keep_every if c.keep_every else 0
         while time.time() - began < c.minutes * 60 and steps - first < c.max_steps:
             update += 1
             tick = time.time()
@@ -147,6 +149,9 @@ def train(config: Config, report: Callable[[dict[str, Any]], None] | None = None
                 if ladder.frontier >= mark + 1:  # keep the agent as it was at each whole lesson, to look back at
                     mark = int(ladder.frontier)
                     policy.save(out / f"lesson-{mark}.npz", steps=steps, seconds=spent + time.time() - began, frontier=ladder.frontier)
+                if c.keep_every and steps // c.keep_every > kept:
+                    kept = steps // c.keep_every
+                    policy.save(out / f"step-{kept * c.keep_every:09d}.npz", steps=steps, seconds=spent + time.time() - began, frontier=ladder.frontier)
                 if update % 10 == 0:
                     log.flush()
                     episodes.flush()

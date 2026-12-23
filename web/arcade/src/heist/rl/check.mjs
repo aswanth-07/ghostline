@@ -2,10 +2,10 @@
 // node web/arcade/src/heist/rl/check.mjs [heist|sample] [test ...]
 import { DT, HZ, rng } from '../contract.js';
 import { HeistBatch } from './batch.js';
-import { ACTION_SIZES, HeistEnv, MASK_SIZE, OBS_SIZE } from './env.js';
-import { LAYOUT, MOVES, slot } from './observe.js';
+import { ACTION_SIZES, HeistEnv, MASK_SIZE } from './env.js';
+import { LAYOUT, MOVES, OBS_SIZE, slot } from './observe.js';
 import { BOTS } from './bots.js';
-import { Pilot } from './pilot.js';
+import { Pilot, nightOf } from './pilot.js';
 import { loadReplay, saveReplay } from './replay.js';
 import { loadGame } from './source.js';
 import { LADDER_TOP, difficultyOfRung, plan, rungOfDifficulty } from './tasks.js';
@@ -96,7 +96,11 @@ const checks = {
       while (!e.done && n < 9000) { e.step(...bot(e)); for (let t = 0; t < e.ticked; t++) { sim.step(p.act(sim)); p.after(); } ok(p.env.checksum() === e.checksum(), `${who} at ${d} drifted after ${e.decisions} decisions`); ok(same(p.seen, view(e)), 'the views differ'); n++; }
       ok(sim.done === e.sim.done && p.env.outcome === e.outcome, 'the endings differ');
     }
-    return `${n} decisions compared`;
+    // a recording plays on the page too, to the same ending
+    const e = make().reset({ rung: rungOfDifficulty(2.4), seed: 77 }), bot = BOTS.careful(3); while (!e.done) e.step(...bot(e));
+    const file = JSON.parse(JSON.stringify(saveReplay(e))), night = nightOf(file), sim = new game.Sim(bank.get(night.levelSeed, night.levelDifficulty).level, night.sim), p = new Pilot(file).reset(sim, e.level);
+    while (!sim.done && sim.tick < 40000) { sim.step(p.act(sim)); p.after(); } ok(sim.outcome === e.outcome && p.env.checksum() === file.checksum, 'the recording ended somewhere else on the page');
+    return `${n} decisions compared, and a recording`;
   },
   // Fast and heard, or slow and quiet: both must work from the action set, and the view must tell them apart.
   'the vault opens fast or quietly, and the agent can tell which'() {
