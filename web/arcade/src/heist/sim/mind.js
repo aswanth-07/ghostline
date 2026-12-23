@@ -28,6 +28,7 @@ export function think(sim, a) {
   a.room = sim.world.roomAt(a.x, a.y);
   if (a.nerves > 0) a.nerves = Math.max(0, a.nerves - STEP / sim.T.jumpy);
   a.tired = Math.min(1, a.tired + STEP * 0.0012); a.sharp = a.eyes * (1 - 0.28 * a.tired + 0.12 * a.nerves) * (a.mode === 'sleep' ? 0.12 : 1);
+  if (a.missAt && sim.tick >= a.missAt && a.mode === 'routine') return miss(sim, a);
   look(sim, a);
   MODES[a.mode](sim, a);
   const m = a.mode; a.mood = m === 'pursue' || m === 'strike' || m === 'chase' ? 'hunting' : m === 'scream' || m === 'tell' || m === 'cower' || m === 'leave' ? 'scared' : m === 'challenge' || m === 'call' || m === 'respond' || m === 'hold' ? 'alarmed'
@@ -52,6 +53,12 @@ function look(sim, a) {
   } else if (a.awareness > 0.34 && was <= 0.34 && s > 0 && EASY[a.mode] && a.kind !== 'drone') notice(sim, a, p.x, p.y, 0.5 + a.awareness * 0.5, 'eye');
   if (!a.sees && sec && a.awareness < 0.9 && !p.hidden) { const dx = p.x - a.x, dy = p.y - a.y; if (dx * dx + dy * dy < 1900 && sim.tick > sim.nearAt && (a.nerves > 0.2 || EASY[a.mode]) && sim.world.clear(a.x, a.y, p.x, p.y, sim.shut)) sim.nearMiss(a, 'behind'); }
   if ((sim.tick / THINK + a.id | 0) % 3 === 0 && a.kind !== 'drone' && a.kind !== 'hound') wrongThings(sim, a);
+}
+// Pats one pocket, then the other.
+function miss(sim, a) {
+  a.missAt = 0; const radio = a.mute; sim.say(a, radio ? 'no_radio' : 'no_phone', null, true); hold(sim, a, 'look', 70); a.nerves = Math.max(a.nerves, radio ? 0.7 : 0.25);
+  if (!radio || sim.T.d < 1.6) { a.mute = false; return; } // left it upstairs, probably
+  believe(sim, a, a.robX, a.robY, 0, 0, 0.6, 'robbed'); if (a.kind === 'captain' || a.kind === 'sentry') a.mute = false; else enter(sim, a, 'tell', 'where is my radio?');
 }
 // Things that are not as they should be.
 function wrongThings(sim, a) {
@@ -133,7 +140,7 @@ function scream(sim, a) {
   enter(sim, a, 'scream', 'a stranger!'); hold(sim, a, 'startle', secs(0.55)); a.until = sim.tick + secs(0.55); sim.say(a, 'scream', null, true); if (a.nerve < 0.7) sim.shout(a, 0.6);
 }
 // Who is nearest that could help, that this person would think to run to.
-function helper(sim, a) { let best = null, bd = Infinity; for (const b of sim.actors) if ((b.kind === 'guard' || b.kind === 'sentry' || b.kind === 'captain') && !b.down && !b.gone) { const d = Math.hypot(b.x - a.x, b.y - a.y); if (d < bd) { bd = d; best = b; } } return best; }
+function helper(sim, a) { let best = null, bd = Infinity; for (const b of sim.actors) if (b !== a && (b.kind === 'guard' || b.kind === 'sentry' || b.kind === 'captain') && !b.down && !b.gone) { const d = Math.hypot(b.x - a.x, b.y - a.y); if (d < bd) { bd = d; best = b; } } return best; }
 
 export function calmDown(sim, a, thought) { enter(sim, a, 'routine', thought); a.act = null; a.walking = false; }
 function afterwards(sim, a, thought) { // nothing more to do about it, for now
@@ -258,7 +265,7 @@ const MODES = {
   // Someone called; go there, and spread out.
   respond(sim, a) {
     if (sim.tick < a.until) { a.still = 'radio'; return; }
-    if (a.step === 0) { a.step = 1; const pace = haste(sim); if (!go(sim, a, a.gx, a.gy, pace, false)) { const h = sim.world.heart[sim.world.roomAt(a.gx, a.gy)]; if (h) go(sim, a, h.x, h.y, pace); } }
+    if (a.step === 0) { a.step = 1; const pace = sim.vault?.called && !sim.vault.taken ? PACE.walk * sim.T.run * 0.96 : haste(sim); if (!go(sim, a, a.gx, a.gy, pace, false)) { const h = sim.world.heart[sim.world.roomAt(a.gx, a.gy)]; if (h) go(sim, a, h.x, h.y, pace); } }
     a.glance = 0.3 * Math.sin(sim.tick / 20); if (a.walking) return; a.glance = 0; startSearch(sim, a, a.gx, a.gy, 0);
   },
   // Stand in the doorway they would have to use.
@@ -284,7 +291,7 @@ const MODES = {
   tell(sim, a) {
     const g = helper(sim, a); if (!g || sim.tick - a.since > secs(26)) return enter(sim, a, 'cower', 'nobody is coming');
     const d = Math.hypot(g.x - a.x, g.y - a.y); if (d > 46 || !sim.world.clear(a.x, a.y, g.x, g.y, sim.shut)) { chase(sim, a, g.x, g.y, SECURITY[a.kind] ? PACE.hurry : PACE.flee * (0.86 + 0.14 * a.nerve)); if (a.noWay) enter(sim, a, 'cower', 'no way through'); return; }
-    a.walking = false; faceTo(sim, a, g.x, g.y, 60, 0.3); const room = sim.world.roomAt(a.fx, a.fy); sim.say(a, 'tell', { room: sim.roomName(room), name: g.name }, true); sim.stats.told++;
+    a.walking = false; faceTo(sim, a, g.x, g.y, 60, 0.3); const room = sim.world.roomAt(a.fx, a.fy); if (a.mute) { a.mute = false; a.missAt = 0; } /* here, take my spare */ sim.say(a, a.fkind === 'robbed' ? 'tell_radio' : 'tell', { room: sim.roomName(room), name: g.name }, true); sim.stats.told++;
     if (!HOT[g.mode] && !g.down) { g.nerves = 1; believe(sim, g, a.fx, a.fy, 0, 0, 0.8, 'told'); faceTo(sim, g, a.x, a.y, 60, 0.2); if (RADIO[g.kind] && (g.kind !== 'guard' || sim.T.d > 2)) { g.news = a.fkind === 'gone' || a.fkind === 'vault' ? 'theft' : 'told'; enter(sim, g, 'call', `${a.name} saw someone`); } else { enter(sim, g, 'respond', `${a.name} saw someone`); g.gx = a.fx; g.gy = a.fy; g.until = sim.tick + 40; } sim.say(g, 'told'); raiseAlarm(sim, 1, a.x, a.y); }
     if (SECURITY[a.kind]) return startSearch(sim, a, a.fx, a.fy, 0); a.nerves = 0.8; if (sim.rand() > a.nerve + 0.15) { enter(sim, a, 'leave', 'had enough for one night'); return; } calmDown(sim, a, 'told security'); a.until = 0;
   },
@@ -342,7 +349,7 @@ function giveUp(sim, a) {
 // move, so walking away does not help. Lunge: across a gap, all or nothing. Aim:
 // a stun dart down a straight line. Leap: the dog. Fetch from a locker: things.js.
 const BLOWS = {
-  swing: { n: 8, v: 5.2, reach: 30, arc: 1.2, lock: 4, turn: 0.1 }, lunge: { n: 16, v: 6.8, reach: 24, arc: 1.4, lock: 5, turn: 0.09 }, leap: { n: 15, v: 6.8, reach: 22, arc: 1.4, lock: 4, turn: 0.13 }, aim: { n: 1, v: 0, reach: 0, arc: 0, lock: 8, turn: 0.12 },
+  swing: { n: 8, v: 5.2, reach: 30, arc: 1.2, wide: 0.8, lock: 4, turn: 0.1 }, lunge: { n: 16, v: 6.8, reach: 24, arc: 1.4, wide: 20, lock: 5, turn: 0.09 }, leap: { n: 15, v: 6.8, reach: 22, arc: 1.4, wide: 18, lock: 4, turn: 0.13 }, aim: { n: 1, v: 0, reach: 0, arc: 0, wide: 5, lock: 8, turn: 0.12 },
 };
 export const DART = 430; // units a second
 const ready = (sim, a) => a.armed && sim.tick > a.shotAt && sim.player.slow === 0 && sim.player.safe === 0 && crowding(sim) < 2;
@@ -350,7 +357,7 @@ function crowding(sim) { let n = 0; for (const b of sim.actors) if (b.mode === '
 const haste = (sim) => (sim.alarm.phase >= 2 && sim.tick - sim.seenAt < 900 ? PACE.walk * sim.T.run * 0.96 : PACE.hurry);
 export function blow(sim, a, kind, thought) {
   const T = sim.T, n = secs(kind === 'aim' ? T.aim * (a.kind === 'drone' ? 0.85 : 1) : kind === 'lunge' ? 0.08 + T.windup : kind === 'leap' ? 0.06 + T.windup * 0.7 : T.windup);
-  enter(sim, a, 'strike', thought); a.blow = kind; a.again = false; a.until = sim.tick + n; a.hard = kind === 'aim' ? 'point' : 'windup'; a.hardT = a.until; a.frozen = n; a.faceT = 0;
+  enter(sim, a, 'strike', thought); a.form = kind; a.again = false; a.until = sim.tick + n; a.hard = kind === 'aim' ? 'point' : 'windup'; a.hardT = a.until; a.frozen = n; a.faceT = 0;
   if (kind === 'aim') { a.shotAt = sim.tick + secs(T.reload * sim.range(0.85, 1.25)); sim.say(a, 'aim', null, true); } else if (kind === 'lunge') a.coolAt = sim.tick + secs(sim.range(3, 5.5)); else if (kind === 'leap') { a.coolAt = sim.tick + secs(2.4); bark(sim, a); a.until = sim.tick + n; }
   sim.emit('windup', a.x, a.y, a.id, kind === 'aim' ? 0.5 : 0.4, kind); sim.stats.blows++;
 }
@@ -379,33 +386,34 @@ function aside(sim, p, h, r) { const x = p.x + p.vx * 0.3 + Math.cos(h) * r, y =
 // of blow ('' for none), the seconds until it lets go and how many that was to
 // begin with, how far it carries, and how wide to either side.
 export function tell(sim, a) {
-  if (a.mode !== 'strike' || a.step > 1 || a.down) { if (a.attack) { a.attack = ''; a.attackIn = a.attackFor = a.attackReach = a.attackArc = 0; } return; }
-  const B = BLOWS[a.blow]; a.attack = a.blow; a.attackIn = a.step === 0 ? Math.max(0, a.until - sim.tick) / 60 : 0; a.attackFor = Math.max(a.attackFor, a.attackIn); a.attackArc = B.arc; a.attackReach = a.blow === 'aim' ? 300 : Math.round(B.n * B.v * (a.blow === 'swing' ? 1 : 0.85) + B.reach);
+  if (a.mode !== 'strike' || a.step > 1 || a.down) { if (a.attack) { a.attack = ''; a.attackIn = a.attackFor = a.attackReach = a.attackArc = 0; a.blow.left = 0; } return; }
+  const B = BLOWS[a.form]; a.attack = a.form; a.attackIn = a.step === 0 ? Math.max(0, a.until - sim.tick) / 60 : 0; a.attackFor = Math.max(a.attackFor, a.attackIn); a.attackArc = B.arc; a.attackReach = a.form === 'aim' ? 300 : Math.round(B.n * B.v * (a.form === 'swing' ? 1 : 0.85) + B.reach);
+  const b = a.blow; b.kind = a.form === 'aim' ? 'dart' : a.form; b.left = a.attackIn; b.total = a.attackFor; b.reach = a.attackReach; b.half = B.wide; b.facing = a.facing; // the same, shaped for the picture: half an angle for a swing, half a width for the rest
 }
 // The parts of a blow that cannot wait for the next thought.
 export function reflex(sim, a) {
-  if (a.mode !== 'strike' || a.down || a.step === 3) return; const p = sim.player, B = BLOWS[a.blow], w = sim.world, left = a.until - sim.tick;
+  if (a.mode !== 'strike' || a.down || a.step === 3) return; const p = sim.player, B = BLOWS[a.form], w = sim.world, left = a.until - sim.tick;
   if (a.step === 0) {
     const dx = p.x - a.x, dy = p.y - a.y, d = Math.hypot(dx, dy);
-    if (left > B.lock) { const t = a.blow === 'aim' ? d / DART * 0.8 : a.blow === 'swing' ? 0.06 : d / (B.v * 60) * 0.8; a.facing = turnTo(a.facing, Math.atan2(dy + p.vy * t, dx + p.vx * t), B.turn); }
+    if (left > B.lock) { const t = a.form === 'aim' ? d / DART * 0.8 : a.form === 'swing' ? 0.06 : d / (B.v * 60) * 0.8; a.facing = turnTo(a.facing, Math.atan2(dy + p.vy * t, dx + p.vx * t), B.turn); }
     a.faceT = 0;
-    if (a.blow === 'swing' && d > 24) { const v = PACE.walk * sim.T.run * (d > 40 ? 1 : 0.85) / 60; w.resolve(a.x + dx / d * v, a.y + dy / d * v, a.size, sim.shut, sim.pane); a.x = w.px; a.y = w.py; } // still coming
+    if (a.form === 'swing' && d > 24) { const v = PACE.walk * sim.T.run * (d > 40 ? 1 : 0.85) / 60; w.resolve(a.x + dx / d * v, a.y + dy / d * v, a.size, sim.shut, sim.pane); a.x = w.px; a.y = w.py; } // still coming
     if (left > 0) return;
-    if (a.blow === 'aim') { fire(sim, a); a.step = 3; a.until = sim.tick + secs(0.3 + sim.T.recover * 0.3); return; }
-    a.step = 1; a.until = sim.tick + B.n; a.hard = 'strike'; a.hardT = sim.tick + B.n + 7; a.frozen = 0; a.dodged = p.safe > 0; sim.emit('strike', a.x, a.y, a.id, 0.5, a.blow); return;
+    if (a.form === 'aim') { fire(sim, a); a.step = 3; a.until = sim.tick + secs(0.3 + sim.T.recover * 0.3); return; }
+    a.step = 1; a.until = sim.tick + B.n; a.hard = 'strike'; a.hardT = sim.tick + B.n + 7; a.frozen = 0; a.dodged = p.safe > 0; sim.emit('strike', a.x, a.y, a.id, 0.5, a.form); return;
   }
-  const v = B.v * (a.blow === 'swing' ? 1 : 0.55 + 0.45 * Math.min(1, left / 8)); w.resolve(a.x + Math.cos(a.facing) * v, a.y + Math.sin(a.facing) * v, a.size, sim.shut, sim.pane); const bonk = a.blow !== 'swing' && Math.hypot(w.px - a.x, w.py - a.y) < v * 0.3; a.x = w.px; a.y = w.py;
+  const v = B.v * (a.form === 'swing' ? 1 : 0.55 + 0.45 * Math.min(1, left / 8)); w.resolve(a.x + Math.cos(a.facing) * v, a.y + Math.sin(a.facing) * v, a.size, sim.shut, sim.pane); const bonk = a.form !== 'swing' && Math.hypot(w.px - a.x, w.py - a.y) < v * 0.3; a.x = w.px; a.y = w.py;
   const dx = p.x - a.x, dy = p.y - a.y, d = Math.hypot(dx, dy);
   if (d < B.reach && !p.hidden && (d < 13 || Math.abs(wrap(Math.atan2(dy, dx) - a.facing)) < B.arc)) {
     if (p.ghost > 0) { if (!a.dodged && a.step === 1) { sim.slip(a); a.slipped = true; } a.dodged = true; }
-    else if (hurt(sim, a)) { a.step = 3; a.until = sim.tick + secs(a.kind === 'hound' ? 1.3 : 0.5); hold(sim, a, 'strike', 16); a.thought = 'got you'; if (a.kind === 'hound') a.coolAt = sim.tick + secs(3.2); else sim.say(a, 'hit', null, true); return; }
+    else if (!a.slipped && hurt(sim, a)) { a.step = 3; a.until = sim.tick + secs(a.kind === 'hound' ? 1.3 : 0.5); hold(sim, a, 'strike', 16); a.thought = 'got you'; if (a.kind === 'hound') a.coolAt = sim.tick + secs(3.2); else sim.say(a, 'hit', null, true); return; }
   }
   if (left > 0 && !bonk) return;
-  if (a.blow === 'swing' && !a.again && !a.slipped && d < 70 && a.sees && sim.rand() < sim.T.combo) { a.again = true; a.step = 0; a.until = sim.tick + Math.max(11, Math.round(secs(sim.T.windup) * 0.7)); a.hard = 'windup'; a.hardT = a.until; a.frozen = a.until - sim.tick; sim.emit('windup', a.x, a.y, a.id, 0.4, 'swing'); if (d < 90) { sim.stats.dodges++; sim.nearMiss(a, 'dodge'); } return; } // and back the other way
-  const off = secs(sim.T.recover * (a.blow === 'lunge' ? 1.25 : a.blow === 'leap' ? 0.8 : 1) * (bonk ? 1.2 : 1) * (a.slipped ? 1.6 : 1)); a.step = 3; a.slipped = false; a.until = sim.tick + off; hold(sim, a, 'stunned', off); a.thought = 'off balance'; if (bonk) sim.emit('bump', a.x, a.y, a.id, 0.5); if (a.kind !== 'hound') sim.say(a, 'strike_miss'); if (d < 90) { sim.stats.dodges++; sim.nearMiss(a, 'dodge'); }
+  if (a.form === 'swing' && !a.again && !a.slipped && d < 70 && a.sees && sim.rand() < sim.T.combo) { a.again = true; a.step = 0; a.until = sim.tick + Math.max(11, Math.round(secs(sim.T.windup) * 0.7)); a.hard = 'windup'; a.hardT = a.until; a.frozen = a.until - sim.tick; sim.emit('windup', a.x, a.y, a.id, 0.4, 'swing'); return; } // and back the other way: nothing is dodged until this one has missed too
+  const clean = a.slipped, off = secs(sim.T.recover * (a.form === 'lunge' ? 1.25 : a.form === 'leap' ? 0.8 : 1) * (bonk ? 1.2 : 1) * (a.slipped ? 1.6 : 1)); a.step = 3; a.slipped = false; a.until = sim.tick + off; hold(sim, a, 'stunned', off); a.thought = 'off balance'; if (bonk) sim.emit('bump', a.x, a.y, a.id, 0.5); if (a.kind !== 'hound') sim.say(a, 'strike_miss'); if (d < 90) { sim.stats.dodges++; if (!clean) sim.nearMiss(a, 'dodge'); }
 }
 function fire(sim, a) {
-  const c = Math.cos(a.facing), s = Math.sin(a.facing); sim.shots.push({ id: sim.nextShot++, by: a.id, x: a.x + c * 14, y: a.y + s * 14, vx: c * DART, vy: s * DART, t: 0, near: false, z: 16, kind: 'dart' });
+  const c = Math.cos(a.facing), s = Math.sin(a.facing); sim.shots.push({ id: sim.nextShot++, by: a.id, x: a.x + c * 14, y: a.y + s * 14, vx: c * DART, vy: s * DART, t: 0, past: false, low: 1e9, z: 16, kind: 'dart' });
   hold(sim, a, 'point', 14); sim.emit('strike', a.x, a.y, a.id, 0.6, 'aim'); sim.noise(a.x, a.y, 150, 'shout', a.id);
 }
 export { believe, comeTo };
