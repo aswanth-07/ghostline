@@ -18,11 +18,12 @@ export class News {
   }
   update(dt) { if (this.now && (this.now.t += dt) > (this.next.length ? 1.5 : 2.6)) { this.now = this.next.shift() || null; if (this.now) this.spoken = this.now.text; } }
   read(events, h) {
+    if (h.called && !this.called) this.say('The vault is calling for help! Hurry.', INK.coral, 4); this.called = h.called;
     if (this.now?.close && this.now.t < 0.4 && events.some((e) => e.type === 'hit')) this.now = null; // not so close after all
     for (const e of events) {
       if (e.type === 'key') { const left = h.keysNeeded - h.keys; this.say(left > 0 ? `Key taken. ${left} to go.` : 'That was the last key. The vault will open.', INK.gold, 2); }
       else if (e.type === 'vault_open') this.say('You have it. Now get out.', INK.mint, 4);
-      else if (e.type === 'loot') this.say('Nice find.', '#ff8fd2');
+      else if (e.type === 'loot') this.say(e.text || 'Nice find.', '#ff8fd2');
       else if (e.type === 'alarm_up') this.say(ALARM[h.alarm] || 'Something is up', ALARM_INK[h.alarm], 3);
       else if (e.type === 'alarm_down' && h.alarm === 0) this.say('They calmed down.', INK.soft);
       else if (e.type === 'lockdown') this.say('Doors are locking down', INK.violet, 4);
