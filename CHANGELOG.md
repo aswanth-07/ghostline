@@ -9,8 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - The heist, a new browser game in development beside the released one: seeded
-  buildings, people with routines, a difficulty slider from 1 to 6, new pixel
-  art, computed sound and music, and a watch mode.
+  buildings in six styles, nights with an event, people with routines, a
+  difficulty slider from 1 to 6, new pixel art, computed sound and music, and a
+  watch mode.
 - `ghostline.heist`, a training environment that runs the same JavaScript rules
   in Node, with a NumPy learner and scripts to train, score and benchmark.
 

@@ -12,11 +12,15 @@ The heist is the next Ghostline: a new browser game in `web/arcade/src/heist`, b
 
 *A frame from the game: a scripted agent plays a night at difficulty 3.*
 
+![Six nights in different buildings, from difficulty 1 at the top left to 6 at the bottom right](../assets/screenshots/heist-nights.png)
+
+*Six nights, from difficulty 1 at the top left to 6 at the bottom right. The colors come from the building's style.*
+
 ## What it is
 
 You break into a building at night. Take the keys, open the vault, and reach a way out before morning.
 
-- **Buildings** come from a seed. Rooms, corridors, doors, lamps and furniture are laid out to fit an outline that is rarely a rectangle, and every building is checked for a walkable way to each goal. This version has one style, the office tower.
+- **Buildings** come from a seed. Rooms, corridors, doors, lamps and furniture are laid out to fit an outline that is rarely a rectangle, and every building is checked for a walkable way to each goal. There are six styles with 25 kinds of floor plan between them: an office tower, a neon entertainment block, a greenhouse, a cold-storage base, a foundry and a data fortress. Some nights have an event, such as building works, a party or a blackout, that changes which rooms are dark, crowded or open.
 - **People** have a job, a route and a mood. Guards take breaks, talk, walk dogs and notice what is out of place: an open door, a dark lamp, a missing key. They search from the last place somebody saw you, and they do not know where you are otherwise.
 - **Difficulty** is one slider from 1 to 6 in steps of 0.1. It changes how sharp, connected and stubborn the people are, the number of keys, and the time until morning, without jumps between settings.
 - **Pictures and sound** are computed in the page. Characters, furniture, lighting, effects, ambience and music use no image or audio files.
@@ -54,7 +58,7 @@ node web/arcade/src/heist/rl/check.mjs heist      # twelve promises of the train
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The build itself fails when the first load of the game passes 200 KiB gzip. It is 189 KiB in this version, and the sound adds 47 KiB at the first key press.
+The build itself fails when the first load of the game passes 256 KiB gzip. It is 228 KiB in this version, and the sound adds 47 KiB at the first key press. The earlier studio keeps its limit of 200 KiB.
 
 Three tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
@@ -64,12 +68,12 @@ node web/arcade/dev/plan.mjs plans.png '1:1,2:3,3:5'            # floor plans, a
 node web/arcade/tools/film.mjs out.mp4 script.mjs               # films the real game with its sound
 ```
 
-How often scripted players get away, by difficulty, 40 generated buildings each on 23 December 2026 (`measure.mjs --level gen --n 40 --skills rusher,average`):
+How often scripted players get away, by difficulty, 24 generated buildings each on 23 December 2026 (`measure.mjs --level gen --n 24 --skills rusher,average`):
 
 | Scripted player | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|
-| Runs past everyone | 85% | 65% | 50% | 45% | 28% | 5% |
-| Ordinary player | 98% | 100% | 80% | 50% | 25% | 13% |
+| Runs past everyone | 58% | 63% | 58% | 33% | 29% | 13% |
+| Ordinary player | 100% | 83% | 83% | 54% | 38% | 17% |
 
 They only use what a player could see. They say how the slider behaves, not how often people win.
 
@@ -102,9 +106,10 @@ The Python side is `src/ghostline/heist` with the four `scripts/heist_*.py`.
 
 ## Not finished
 
-- One building style of six, the office tower. The other five, more floor plans and nights with an event are being joined.
-- The slider is still being tuned: running past everyone works too often at 1 and 2, and 5 and 6 are too hard for careful play.
-- Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. Checks so far ran without a browser.
+- In a browser the runner and everyone else are invisible: only the scarf, shadows and torch beams show. The cause is known. The linker in `build.mjs` keeps only the first name of an `export const` line that declares several, so the numbers that place each figure are lost.
+- Four pieces of furniture have no drawing yet (`pond`, `boulder`, `turntable`, `hopper`) and show as crates. One test in `heist-art.test.js` fails because of it.
+- The slider is still being tuned: running past everyone works too often at 1 to 3, guards are slow to react and attack, and 5 and 6 are hard for careful play.
+- Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
 - The share picture and the [web deployment page](web-deployment.md) still describe the earlier studio.
