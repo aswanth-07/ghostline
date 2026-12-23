@@ -58,6 +58,9 @@ A few things worth knowing:
 
 - Light matters more than distance. In a dark room a guard can walk right past you.
 - Sneaking while you work on a vault takes 1.7 times as long and is nearly silent. Once they know you are there it takes twice as long.
+- The vault has nerves. Working fast shakes it, and the dial over it climbs to red in 2.4 to 5.4 seconds, sooner at a higher difficulty. Then it calls for help. Quiet work lets it settle, so mix the two.
+- From behind you can pick a pocket: hold use for a coin or a phone, or for a guard's radio once you have no patch left to put them to sleep. Most guards then have to walk over and tell a colleague.
+- People you put to sleep lie where they fall until they wake. Drag them out of sight.
 - Running about adds up. Three loud things in a short while and somebody reports it, even if nobody saw you.
 - One missing key is odd. A missing key and a stranger is an alarm.
 - Every attack shows on the floor before it lands: a wedge for a swing, a lane for a lunge or a leaping dog, a line for a stun dart. It fills until the blow falls. Dash out of it, or straight through it: nothing can hit you for the first fifth of a second.
@@ -81,17 +84,18 @@ One slider from 1.0 to 6.0 in steps of 0.1. Every rule that gets harder reads it
 ## Links
 
 - `/?b=3.0-00005A` opens one building at one difficulty. Add `&watch=1` to watch an agent there.
+- `&fps=1` shows how smoothly it runs over the last ten seconds. The same numbers are in `ghostline.frames` in the browser console, and `ghostline.meter.clear()` starts over. The game lowers its own sharpness on a slow screen; `quality` says when it did.
 - Links made for the earlier studio (`map`, `level`, `seed`, `mode`, `layout`, `embed`, `autoplay`, `debug`) open it at `classic.html`, where the released policy and the benchmark layouts still run.
 
 ## Test it
 
 ```bash
 node --test web/arcade/tests/*.test.js            # the game, the page and the earlier studio
-node web/arcade/src/heist/rl/check.mjs heist      # twelve promises of the training environment
+node web/arcade/src/heist/rl/check.mjs heist      # fourteen promises of the training environment
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The build itself fails when the first load of the game passes 256 KiB gzip. It is 250 KiB in this version, and the sound adds 47 KiB at the first key press. The earlier studio keeps its limit of 200 KiB.
+The game is three script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 238 KiB in this version. `heist-mind` holds the agents (20 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. The game can be played without the last two. The earlier studio keeps its limit of 200 KiB.
 
 Four tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
@@ -106,19 +110,20 @@ How often scripted players get away, by difficulty, 24 generated buildings each 
 
 | Scripted player | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|
-| Runs past everyone | 58% | 33% | 13% | 0% | 4% | 0% |
-| Ordinary player | 92% | 83% | 67% | 25% | 17% | 0% |
+| Runs past everyone | 42% | 33% | 25% | 8% | 0% | 0% |
+| Ordinary player | 92% | 92% | 58% | 33% | 8% | 0% |
 
 They only use what a player could see. They say how the slider behaves, not how often people win.
 
 ## Train an agent on it
 
-An agent sees 621 numbers, all things a player could know, and presses the player's own buttons ten times a second. The rules run in Node; Python steps many games at once. The learner uses NumPy and needs neither PyTorch nor a graphics card. Install Ghostline as the [setup guide](setup.md) describes, have Node 22 on the path, and run:
+An agent sees 693 numbers, all things a player could know, and presses the player's own buttons ten times a second. The rules run in Node; Python steps many games at once. The learner uses NumPy and needs neither PyTorch nor a graphics card. Install Ghostline as the [setup guide](setup.md) describes, have Node 22 on the path, and run:
 
 ```bash
 python scripts/heist_quickstart.py                                          # look, act, train a minute, score
 python scripts/heist_train.py --minutes 20 --out runs/heist                 # lessons get harder by themselves
 python scripts/heist_eval.py walker careful runs/heist/policy.npz
+python scripts/heist_curve.py runs/heist                                    # a learning curve, from a run with --keep-every
 python scripts/heist_benchmark.py                                           # speed on your machine
 ```
 
@@ -142,7 +147,7 @@ The menus are painted on the canvas. `shell/dom.js` lays a real, invisible contr
 
 ## Not finished
 
-- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 25%, 17% and none of 24 buildings there.
+- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 33%, 8% and none of 24 buildings there.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
