@@ -13,15 +13,15 @@ const NOTICE = '#fff2b8', WARY = '#ffb43c', HOT = '#ff4a5c', MINT = '#4ff0b8';
 const HOME = [0, 0];
 export class Marks {
   constructor(make) { this.make = make; this.kept = new Map(); this.reset(); }
-  reset() { this.talk = new Map(); this.minds = new Map(); this.shown = null; this.taken = []; this.bare = []; this.said = []; this.box = { l: 0, t: 0, r: 1e4, b: 1e4 }; }
+  reset() { this.talk = new Map(); this.minds = new Map(); this.shown = null; this.taken = []; this.bare = []; this.said = []; this.me = null; this.box = { l: 0, t: 0, r: 1e4, b: 1e4 }; }
   pic(v) { let c = this.kept.get(v); if (!c) { c = this.make(v.w, v.h); const g = c.getContext('2d'), im = g.createImageData(v.w, v.h); new Uint32Array(im.data.buffer).set(v.px); g.putImageData(im, 0, 0); this.kept.set(v, c); } return c; }
   // Finds room for a box near where it belongs, clear of all that is already
   // spoken for, or answers null: the lesser of two labels gives way. `mem` keeps
-  // the last place, so that nothing hops about.
+  // the last place, so that nothing hops about. Nothing placed here ever stands on the runner.
   place(q, mem, sides = 12, up = 5) {
-    const B = this.box, free = ([dx, dy]) => { const v = { x: q.x + dx, y: q.y + dy, w: q.w, h: q.h }; return v.x >= B.l && v.x + v.w <= B.r && v.y >= B.t && v.y + v.h <= B.b + 8 && !this.taken.some((o) => over(v, o)); };
-    let at = mem.at && free(mem.at) && (mem.at[0] || mem.at[1] ? !free([0, 0]) : true) ? mem.at : null; for (let k = 0; !at && k <= up; k++) for (const s of k ? [0, -1, 1] : [0, -0.5, 0.5, -1, 1]) { const o = [round(s * sides), -k * 9]; if (free(o)) { at = o; break; } }
-    if (!at) { mem.at = null; return null; } const from = mem.now || at; mem.at = at; mem.now = from.map((v, i) => abs(at[i] - v) < 1 ? at[i] : v + (at[i] - v) * 0.3); const v = { x: q.x + round(mem.now[0]), y: q.y + round(mem.now[1]), w: q.w, h: q.h }; this.taken.push(v); return v;
+    const B = this.box, free = ([dx, dy]) => { const v = { x: q.x + dx, y: q.y + dy, w: q.w, h: q.h }; return v.x >= B.l && v.x + v.w <= B.r && v.y >= B.t && v.y + v.h <= B.b + 8 && !this.taken.some((o) => over(v, o)) && !(this.me && over(v, this.me)); };
+    let at = mem.at && free(mem.at) && (mem.at[0] || mem.at[1] ? !free([0, 0]) : true) ? mem.at : null; for (let k = 0; !at && k <= up; k++) for (const s of k ? [0, -1, 1, -2, 2] : [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2, -2.5, 2.5]) { const o = [round(s * sides), -k * 9]; if (free(o)) { at = o; break; } }
+    if (!at) { mem.at = null; return null; } const from = mem.now || at; mem.at = at; mem.now = from.map((v, i) => abs(at[i] - v) < 1 ? at[i] : v + (at[i] - v) * 0.3); let v = { x: q.x + round(mem.now[0]), y: q.y + round(mem.now[1]), w: q.w, h: q.h }; if (this.me && over(v, this.me)) { mem.now = at; v = { x: q.x + at[0], y: q.y + at[1], w: q.w, h: q.h }; } this.taken.push(v); return v;
   }
   stamp(g, v, x, y) { g.drawImage(this.pic(v), round(x - v.w / 2), round(y - v.h)); }
 
@@ -52,7 +52,7 @@ export class Marks {
 
   // insets move the camera's middle; `keep` only holds labels off a strip of the screen.
   draw(g, r, sim, opts, people, X, Y, w, h, Z) {
-    const t = r.time, p = sim.player, pad = opts.insets || {}, box = this.box = { l: 6 + (pad.left || 0) / Z, t: 5 + max(pad.top || 0, opts.keep?.top || 0) / Z, r: w - 8 - (pad.right || 0) / Z, b: h - 8 - (pad.bottom || 0) / Z }, all = opts.sight || opts.title, still = opts.reducedMotion, talk = [], minds = [], ask = opts.focus || opts.title ? null : this.ask(r, p, opts, X, Y); this.taken = ask ? [ask] : []; const dial = opts.title ? null : this.nerves(r, sim, p, ask, X, Y); if (dial) this.taken.push(dial); this.bare = opts.title ? [] : this.clear(r, p, people, X, Y); this.said = []; this.at = { X, Y };
+    const t = r.time, p = sim.player, pad = opts.insets || {}, box = this.box = { l: 6 + (pad.left || 0) / Z, t: 5 + max(pad.top || 0, opts.keep?.top || 0) / Z, r: w - 8 - (pad.right || 0) / Z, b: h - 8 - (pad.bottom || 0) / Z }, all = opts.sight || opts.title, still = opts.reducedMotion, talk = [], minds = [], ask = opts.focus || opts.title ? null : this.ask(r, p, opts, X, Y); this.taken = ask ? [ask] : []; this.me = opts.title ? null : { x: round(p.x) - X - 11, y: round(p.y) - Y - 45, w: 22, h: 48 }; const dial = opts.title ? null : this.nerves(r, sim, p, ask, X, Y); if (dial) this.taken.push(dial); this.bare = opts.title ? [] : this.clear(r, p, people, X, Y); this.said = []; this.at = { X, Y };
     for (const it of people) {
       const a = it.actor; if (a === p) continue; const top = round(it.y) - Y + round(it.s.anchors.head?.[1] ?? -42) - 4, sx = round(it.x) - X, far = hypot(a.x - p.x, a.y - p.y), near = far < 250;
       // the words
@@ -79,24 +79,31 @@ export class Marks {
   // -------------------------------------------------------- the key to press
   // Where the words go, worked out first so that nothing else is put over them.
   ask(r, p, opts, X, Y) {
+    if (!p.prompt && opts.prompt !== false) return this.known(r, p, X, Y);
     const q = p.prompt, hold = p.hold || (q?.kind === 'vault' && r.last?.objectives?.[q.id]?.progress) || 0, slow = (p.vx || 0) ** 2 + (p.vy || 0) ** 2 < 500; if (!q || opts.prompt === false || (!slow && (q.kind === 'door' || q.kind === 'switch' || q.kind === 'drop')) || p.pose === 'caught' || p.pose === 'stunned' || p.pose === 'cheer') { this.shown = null; return null; } const id = `${q.kind}${q.id}`; if (!this.shown || this.shown.id !== id) this.shown = { id, t: r.time }; const age = r.time - this.shown.t, label = opts.promptLabel ?? 'E', word = q.kind === 'door' && r.last?.doors?.[q.id]?.open > 0.5 ? 'Shut the door' : WORDS[q.kind] || q.kind, cap = max(13, widthOf(label) + 8);
     let x = round(q.x) - X, y = round(q.y) - Y - (q.kind === 'door' || q.kind === 'pick' ? 56 : q.kind === 'takedown' ? 64 : 40) + (age < 0.06 ? 4 : age < 0.12 ? 1 : 0); const px = round(p.x) - X, py = round(p.y) - Y; const wide = widthOf(word), W = cap + wide + 9, bar = q.need > 0 || hold > 0; if (abs(x - px) < W / 2 + 11 && y > py - 68 && y < py + 3) y = py - (bar ? 68 : 62);
     if (r.blows?.closing) return hold > 0.01 ? { x: px - 24, y: py - 10, w: 48, h: 22, hold, bar: 1 } : null; // a blow is coming: nothing may cover it
     return { x: x - floor(W / 2), y: y - 1, w: W, h: bar ? 22 : 16, label, word, cap, wide, hold, bar };
   }
-  prompt(g, { x: left, y: top, label, word, cap, wide, hold, bar, w: W }) {
+  // Beside a hiding place where they were found: why it is no use, and a red bar that runs out when it is safe again.
+  known(r, p, X, Y) {
+    this.shown = null; if (p.hidden || p.duct || r.blows?.closing || p.pose === 'caught' || p.pose === 'stunned') return null; const v = r.last || {}, now = v.tick || 0, beside = (h) => { const c = cos(h.angle), s = sin(h.angle), a = h.x - p.x, b = h.y - p.y; return hypot(max(0, abs(a * c + b * s) - h.w / 2), max(0, abs(b * c - a * s) - h.h / 2)) < 30; }, h = (v.hides || []).find((q) => q.blown > now && beside(q)); if (!h) return null;
+    const word = 'They know this spot', wide = widthOf(word), w = wide + 21, y = round(h.y) - Y - 40, px = round(p.x) - X, py = round(p.y) - Y; return { x: round(h.x) - X - (w >> 1), y: abs(round(h.x) - X - px) < w / 2 + 11 && y > py - 68 && y < py + 3 ? py - 68 : y, w, h: 22, word, wide, cap: 12, hold: (h.blown - now) / (h.blownFor || 1), bar: 1, known: 1 };
+  }
+  prompt(g, { x: left, y: top, label, word, cap, wide, hold, bar, w: W, known }) {
     const y = top + 1, press = hold > 0.01 ? 1 : 0;
+    if (known) { g.fillStyle = '#3c0a20'; g.globalAlpha = 0.9; g.fillRect(left, y, W, 14); g.globalAlpha = 1; g.fillStyle = HOT; g.fillRect(left, y, W, 1); this.stamp(g, icon('eye', HOT), left + 9, y + 12); g.fillStyle = '#fff1e4'; write(g, word, left + cap + 5, y + 4); word = ''; }
     if (word) { g.fillStyle = '#120e2a'; g.globalAlpha = 0.82; g.fillRect(left + cap + 1, y + 1, wide + 8, 12); g.globalAlpha = 1; g.fillStyle = '#f6f0e2'; write(g, word, left + cap + 5, y + 4);
     g.fillStyle = '#120e2a'; g.fillRect(left + 1, y - 1, cap - 2, 16); g.fillRect(left, y, cap, 14); g.fillStyle = '#8a84b0'; g.fillRect(left + 1, y + 2, cap - 2, 12 - 1); g.fillStyle = '#fbf7ee'; g.fillRect(left + 1, y + press * 2, cap - 2, 11); g.fillStyle = '#231c44'; if (label) write(g, label, left + round((cap - widthOf(label)) / 2), y + 2 + press * 2); else g.fillRect(left + (cap >> 1) - 2, y + 3 + press * 2, 5, 5); }
-    if (bar) { g.fillStyle = '#120e2a'; g.fillRect(left, y + 16, W, 5); g.fillStyle = '#4a4870'; g.fillRect(left + 1, y + 17, W - 2, 3); const n = round((W - 2) * min(1, hold)); g.fillStyle = MINT; g.fillRect(left + 1, y + 17, n, 3); g.fillStyle = '#d8fff0'; g.fillRect(left + 1, y + 17, n, 1); if (n > 0 && n < W - 2) g.fillRect(left + n, y + 17, 1, 3); }
+    if (bar) { g.fillStyle = '#120e2a'; g.fillRect(left, y + 16, W, 5); g.fillStyle = '#4a4870'; g.fillRect(left + 1, y + 17, W - 2, 3); const n = round((W - 2) * min(1, hold)); g.fillStyle = known ? HOT : MINT; g.fillRect(left + 1, y + 17, n, 3); g.fillStyle = known ? '#ffb0a8' : '#d8fff0'; g.fillRect(left + 1, y + 17, n, 1); if (n > 0 && n < W - 2) g.fillRect(left + n, y + 17, 1, 3); }
   }
 
   // The vault's nerves: a dial that climbs while it is forced, settles under quiet hands, and jolts red once it has called for help.
   nerves(r, sim, p, ask, X, Y) {
     const v = (sim.objectives || []).find((o) => o.kind === 'vault'); if (!v || v.taken || !(v.shake > 0.01 || v.called)) return null;
     if (v.called && this.rang?.v !== v.called) { this.rang = { v: v.called, t: r.time }; r.fx.ring(v.x, v.y, 8, 170, 0.8, '#ff3a50', { wide: 3 }); r.fx.flare(v.x, v.y, 120, 0.7, '#ff3a50', 1); }
-    if (r.blows?.closing) return null; const at = ask?.word && p.prompt?.kind === 'vault' ? [ask.x + (ask.w >> 1), ask.y - 1] : [round(v.x) - X, round(v.y) - Y - 34];
-    return { x: at[0] - 16, y: at[1] - 17, w: 33, h: 17, k: v.called ? 1 : min(1, v.shake), age: v.called ? r.time - this.rang.t : -1 };
+    if (r.blows?.closing) return null; const at = ask?.word && p.prompt?.kind === 'vault' ? [ask.x + (ask.w >> 1), ask.y - 1] : [round(v.x) - X, round(v.y) - Y - 34], q = { x: at[0] - 16, y: at[1] - 17, w: 33, h: 17 }, me = this.me; if (me && over(q, me)) q.x = at[0] < me.x + me.w / 2 ? me.x - 33 : me.x + me.w;
+    return { ...q, k: v.called ? 1 : min(1, v.shake), age: v.called ? r.time - this.rang.t : -1 };
   }
   dial(g, { x, y, k, age }, t) {
     const red = age >= 0, jolt = red && t && age < 0.7 ? round(sin(age * 60) * 3.4 * (1 - age / 0.7)) : 0, cx = x + 16 + jolt, cy = y + 16, disc = (R, c) => { g.fillStyle = c; for (let i = 0; i <= R; i++) { const n = floor(Math.sqrt((R + 0.4) ** 2 - i * i)); g.fillRect(cx - n, cy - i, n * 2 + 1, 1); } };
