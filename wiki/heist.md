@@ -60,6 +60,7 @@ A few things worth knowing:
 - Sneaking while you work on a vault takes 1.7 times as long and is nearly silent. Once they know you are there it takes twice as long.
 - Running about adds up. Three loud things in a short while and somebody reports it, even if nobody saw you.
 - One missing key is odd. A missing key and a stranger is an alarm.
+- When a guard raises a baton, the ground it will cover fills with red until the blow lands. Dash out of it.
 - An alarm calms down after 10 to 12 quiet seconds, until the vault is open.
 
 ## Difficulty
@@ -87,7 +88,7 @@ node web/arcade/src/heist/rl/check.mjs heist      # twelve promises of the train
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The build itself fails when the first load of the game passes 256 KiB gzip. It is 228 KiB in this version, and the sound adds 47 KiB at the first key press. The earlier studio keeps its limit of 200 KiB.
+The build itself fails when the first load of the game passes 256 KiB gzip. It is 239 KiB in this version, and the sound adds 47 KiB at the first key press. The earlier studio keeps its limit of 200 KiB.
 
 Three tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
@@ -137,8 +138,8 @@ The menus are painted on the canvas. `shell/dom.js` lays a real, invisible contr
 
 ## Not finished
 
-- Four pieces of furniture have no drawing yet (`pond`, `boulder`, `turntable`, `hopper`) and show as crates. One test in `heist-art.test.js` fails because of it.
 - The slider is still being tuned: running past everyone works too often at 1 to 3, guards are slow to react and attack, and 5 and 6 are hard for careful play.
+- In about one building in 25, a camera already sees the way in and calls the guards within three seconds.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
