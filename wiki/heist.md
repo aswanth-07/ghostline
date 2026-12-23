@@ -37,18 +37,47 @@ python -m http.server 8000 --directory .web-build/arcade
 
 Open `http://localhost:8000`. A link with `?b=3.4-K7QMZP` opens one building at one difficulty, and `&watch=1` starts it with the agent playing.
 
-| Action | Keyboard | Gamepad |
-|---|---|---|
-| Move | `WASD` or arrows | Left stick |
-| Sneak, held | `Shift`, `Ctrl` or `C` | Left shoulder, or a gentle push |
-| Dash | `Space` | Bottom button |
-| Interact, held for keys and the vault | `E`, `F` or `Enter` | Left button |
-| Use a tool, choose another | `Q`, `X` | Right button, top button |
-| Floor plan | `Tab` or `M` | Back |
-| While watching: take control, speed, the agent's view, follow someone | `T`, `V`, `G`, `F` | |
-| Pause, restart | `Esc` or `P`, `R` | Start |
+## Controls
 
-A phone gets an on-screen stick and buttons.
+| | Keyboard and mouse | Gamepad | Touch |
+|---|---|---|---|
+| Move | `WASD` or arrows | left stick | thumb on the left half |
+| Sneak | hold `Shift`, `Ctrl` or `C` | hold the left trigger or shoulder, or tilt gently | small tilt |
+| Dash, slip a blow | `Space` | A | Dash |
+| Use, take, hide | hold `E`, `F` or `Enter` | X | Use |
+| Throw or place a tool | `Q` or click | B or right trigger | Tool |
+| Next tool | `X`, wheel, `1` to `3` | Y or right shoulder | tap the tool |
+| Floor plan | `Tab` or `M` | View | Map |
+| Pause | `Esc` or `P` | Menu | Pause |
+
+While watching, `T` takes over, `V` changes the speed, `G` switches to what the agent sees and `F` follows someone. `R` starts the night again.
+
+Tools are a coin people go and look at, a phone that rings a moment later, and a pulse that kills lamps, cameras and drones.
+
+A few things worth knowing:
+
+- Light matters more than distance. In a dark room a guard can walk right past you.
+- Sneaking while you work on a vault takes 1.7 times as long and is nearly silent. Once they know you are there it takes twice as long.
+- Running about adds up. Three loud things in a short while and somebody reports it, even if nobody saw you.
+- One missing key is odd. A missing key and a stranger is an alarm.
+- An alarm calms down after 10 to 12 quiet seconds, until the vault is open.
+
+## Difficulty
+
+One slider from 1.0 to 6.0 in steps of 0.1. Every rule that gets harder reads its own curve through `dial()` in `contract.js`, and whole things (a guard, a key) come and go by seeded chance, so no value is a cliff. The number of people in a building hardly changes. What changes is how far they see, how fast they react, how they talk to each other and how long they look.
+
+`node web/arcade/dev/measure.mjs --level gen --n 40` plays whole nights with four scripted players and prints how often each gets out. Use it after any change to `sim/tuning.js`.
+
+## Buildings
+
+`generateLevel(seed, difficulty, theme)` returns plain data: walls as closed loops at any angle, rooms, doors, furniture, lamps, and the spots people have a reason to visit. No tiles. There are six styles (skyline, neon, greenhouse, cryo, foundry, core), each with several floor plans, and three nights in four have something going on: builders, a party, a power fault, cleaning, a delivery or a late shift. The seed picks the style unless you name one.
+
+`freshSeed(random, recent)` picks a seed whose building differs from the last few, so the dice never deal the same place twice in a row. `node web/arcade/dev/plan.mjs out.png '42:3,43:3:cryo'` draws floor plans.
+
+## Links
+
+- `/?b=3.0-00005A` opens one building at one difficulty. Add `&watch=1` to watch an agent there.
+- Links made for the earlier studio (`map`, `level`, `seed`, `mode`, `layout`, `embed`, `autoplay`, `debug`) open it at `classic.html`, where the released policy and the benchmark layouts still run.
 
 ## Test it
 
@@ -90,26 +119,27 @@ python scripts/heist_benchmark.py                                           # sp
 
 `gym.make("ghostline/Heist-v0", difficulty=3.4)` gives the Gymnasium version after `import ghostline.heist.gym_env`. The [training notes](../src/ghostline/heist/README.md) cover the actions, the observation, rewards, the lessons, fixed test buildings and replays.
 
-## Where the code is
+## How the code is laid out
 
-| Folder in `web/arcade/src/heist` | What it does |
-|---|---|
-| `contract.js` | Names, units and the shape of a level that every other folder agrees on |
-| `level/` | Draws a building from a seed and a difficulty |
-| `sim/` | The rules at 60 steps a second. The same building, options and input give the same night |
-| `art/`, `render/` | Characters, furniture, light, effects and the camera |
-| `audio/` | Steps, doors, voices, ambience and music |
-| `rl/` | The training environment, scripted players and watch mode |
-| `shell/` | Menus, the slider, input, the display and links |
+| Folder | What it does | May import |
+|---|---|---|
+| `contract.js` | units, the clock, the dial, seeded random numbers, the shape of a level, event and pose names | nothing |
+| `level/` | buildings | the contract |
+| `sim/` | rules and people: one 1/60 s tick per `step(input)`, no clock, no `Math.random` | the contract |
+| `art/`, `render/` | pixel art drawn in code, light, sight, weather | the contract |
+| `audio/` | sound and music made at run time, in an audio worklet | the contract |
+| `rl/` | the training environment and the agents you can watch | the contract; `source.js` loads the game |
+| `shell/` | loop, input, menus, display | all of them, through `parts.js` alone |
 
-The Python side is `src/ghostline/heist` with the four `scripts/heist_*.py`.
+The same level, options and inputs give the same night to the bit. `sim.snapshot()` and `sim.restore()` copy a night at any moment.
+
+The menus are painted on the canvas. `shell/dom.js` lays a real, invisible control over each one, so the keyboard, touch and screen readers get ordinary buttons and a range input. `App` in `shell/app.js` never touches the page, which is why whole runs can be tested and filmed in Node.
 
 ## Not finished
 
-- In a browser the runner and everyone else are invisible: only the scarf, shadows and torch beams show. The cause is known. The linker in `build.mjs` keeps only the first name of an `export const` line that declares several, so the numbers that place each figure are lost.
 - Four pieces of furniture have no drawing yet (`pond`, `boulder`, `turntable`, `hopper`) and show as crates. One test in `heist-art.test.js` fails because of it.
 - The slider is still being tuned: running past everyone works too often at 1 to 3, guards are slow to react and attack, and 5 and 6 are hard for careful play.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
-- The share picture and the [web deployment page](web-deployment.md) still describe the earlier studio.
+- It is on a branch. The public site still serves the earlier studio.

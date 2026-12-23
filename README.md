@@ -93,6 +93,7 @@ The policy receives structured versions of information shown through the player'
 | [Model](src/ghostline/model.py) | Combines a local-grid convolution, masked entity attention, and a 384-unit gated recurrent unit |
 | [Presentation](src/ghostline/presentation.py) and [app](src/ghostline/app.py) | Draws the game and handles controls, progression, menus, and Agent Lab |
 | [Browser arcade](web/arcade/) | Runs a JavaScript port of the rules, observations and policy in the page, checked against the Python package, with a pixel-art renderer and synthesised sound |
+| [Heist](web/arcade/src/heist/) | The new browser game in development: its own buildings, rules, art, sound and training environment |
 | [Benchmarks](benchmarks/) | Stores episode records, training history, export parity results, and the final-test ledger |
 
 The design follows four release constraints:

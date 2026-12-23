@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   buildings in six styles, nights with an event, people with routines, a
   difficulty slider from 1 to 6, new pixel art, computed sound and music, and a
   watch mode.
+- Gamepad support, sneaking, tools, a floor plan and shared links to one building
+  in the heist.
 - `ghostline.heist`, a training environment that runs the same JavaScript rules
   in Node, with a NumPy learner and scripts to train, score and benchmark.
 
