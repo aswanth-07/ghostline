@@ -65,7 +65,7 @@ closeness is exp(-distance / 120), and every number lies within -2 and 2.
 | Part | Starts at | Rows x numbers | Each row |
 |---|---|---|---|
 | `self` | 0 | 1 x 19 | velocity x, velocity y, facing cos, facing sin, energy, health, can dash, light on me, noise I make, hidden, my locker is being opened, reeling from a hit, cannot be hit yet, blending in with staff, dragging someone, coin left /3, ringer left /3, pulse left /3, takedowns left /3 |
-| `hands` | 19 | 1 x 14 | hold progress, button still down, seconds to hold /6, interact would: take, interact would: vault, interact would: hide, interact would: leave hiding, interact would: door, interact would: pick lock, interact would: switch, interact would: console, interact would: vent, interact would: takedown, interact would: body |
+| `hands` | 19 | 1 x 14 | hold progress, button still down, seconds left to hold, t / (t + 6), interact would: take, interact would: vault, interact would: hide, interact would: leave hiding, interact would: door, interact would: pick lock, interact would: switch, interact would: console, interact would: vent, interact would: takedown, interact would: body |
 | `mission` | 33 | 1 x 14 | time left, time left, last 20 s, keys still needed /3, prize taken, loot carried /4, alarm 0, alarm 1, alarm 2, alarm 3, strongest suspicion of me, watched now, standing in a room that is public, standing in a room that is staff, standing in a room that is secure |
 | `goals` | 47 | 4 x 11 | present, required, is marker, is key, is vault, is exit, is loot, direction cos, direction sin, straight distance, available now |
 | `route` | 91 | 1 x 5 | on, next turn cos, next turn sin, next turn distance, walking distance to goal |
