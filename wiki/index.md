@@ -52,6 +52,8 @@ name without touching the fingerprinted bytes, and reports the old label as
 - `assets.md`: visual and audio workflow, with authorship disclosure.
 - `heist.md`: the new heist game in development, how to run and test it, and its
   training environment.
+- `heist-art.md`: how the heist is drawn: the rules of the look, the six styles, and
+  how to add a prop, a floor, a person or a pose.
 - `web-deployment.md`: static Pygbag/ONNX Runtime Web architecture, build,
   Chrome QA, and Vercel release.
 

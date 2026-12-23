@@ -60,8 +60,11 @@ A few things worth knowing:
 - Sneaking while you work on a vault takes 1.7 times as long and is nearly silent. Once they know you are there it takes twice as long.
 - Running about adds up. Three loud things in a short while and somebody reports it, even if nobody saw you.
 - One missing key is odd. A missing key and a stranger is an alarm.
-- When a guard raises a baton, the ground it will cover fills with red until the blow lands. Dash out of it.
-- An alarm calms down after 10 to 12 quiet seconds, until the vault is open.
+- Every attack shows on the floor before it lands: a wedge for a swing, a lane for a lunge or a leaping dog, a line for a stun dart. It fills until the blow falls. Dash out of it, or straight through it: nothing can hit you for the first fifth of a second.
+- Red marks cost a heart. Blue marks are darts, which only slow your legs.
+- Guards run a little faster than you walk, so walking away does not work. Doors, corners, lockers, ducts and the pulse do.
+- Hearts come back while nobody sees or hunts you, fastest inside a locker.
+- An alarm calms down after 10 to 15 quiet seconds, until the vault is open.
 
 ## Difficulty
 
@@ -88,12 +91,13 @@ node web/arcade/src/heist/rl/check.mjs heist      # twelve promises of the train
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The build itself fails when the first load of the game passes 256 KiB gzip. It is 239 KiB in this version, and the sound adds 47 KiB at the first key press. The earlier studio keeps its limit of 200 KiB.
+The build itself fails when the first load of the game passes 256 KiB gzip. It is 250 KiB in this version, and the sound adds 47 KiB at the first key press. The earlier studio keeps its limit of 200 KiB.
 
-Three tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
+Four tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
 ```bash
 node web/arcade/dev/measure.mjs --level gen --d 1,3,5 --n 20    # win rates of scripted players
+node web/arcade/dev/threat.mjs                                  # how fast a guard reacts, strikes and hits
 node web/arcade/dev/plan.mjs plans.png '1:1,2:3,3:5'            # floor plans, as seed:difficulty
 node web/arcade/tools/film.mjs out.mp4 script.mjs               # films the real game with its sound
 ```
@@ -102,8 +106,8 @@ How often scripted players get away, by difficulty, 24 generated buildings each 
 
 | Scripted player | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|
-| Runs past everyone | 58% | 63% | 58% | 33% | 29% | 13% |
-| Ordinary player | 100% | 83% | 83% | 54% | 38% | 17% |
+| Runs past everyone | 58% | 33% | 13% | 0% | 4% | 0% |
+| Ordinary player | 92% | 83% | 67% | 25% | 17% | 0% |
 
 They only use what a player could see. They say how the slider behaves, not how often people win.
 
@@ -138,8 +142,7 @@ The menus are painted on the canvas. `shell/dom.js` lays a real, invisible contr
 
 ## Not finished
 
-- The slider is still being tuned: running past everyone works too often at 1 to 3, guards are slow to react and attack, and 5 and 6 are hard for careful play.
-- In about one building in 25, a camera already sees the way in and calls the guards within three seconds.
+- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 25%, 17% and none of 24 buildings there.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
