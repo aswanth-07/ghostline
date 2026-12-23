@@ -33,6 +33,10 @@ The 5.8 MB policy downloads only when you request AI play or AI Ghost Racing; hu
 
 Press Take Control (or `T`) to finish an AI run yourself, or hand your mission to the policy. Mixed runs are labeled Mixed Run (`hybrid`) and excluded from personal bests and human/AI comparisons. Only a complete, successful human run on an identical level and seed receives a direct comparison with a recorded AI reference. Share Mission copies or shares a link to that exact facility.
 
+## In development: the heist
+
+A new game is being built in [`web/arcade/src/heist`](web/arcade/src/heist): seeded buildings with people who have jobs and habits, one difficulty slider from 1 to 6, new pixel art and sound, and a training environment for agents. Building the browser arcade from this branch opens it first, and the studio described above moves to `classic.html`. [The heist guide](wiki/heist.md) says how to run it, test it and train on it, and what is unfinished.
+
 ## Six security levels
 
 A level sets the security, quota, and time limit. A map seed identifies one facility layout, so replaying the same seed produces the same mission.
@@ -135,6 +139,7 @@ Historical APIs and evidence use the field name `tier` for the level number. The
 ## Documentation
 
 - [Architecture](wiki/implementation.md): simulation boundaries and the observation contract
+- [The heist](wiki/heist.md): the new game in development and its training environment
 - [Training and evaluation](wiki/training.md): data collection, rejected experiments, and evidence
 - [Browser deployment](wiki/web-deployment.md): the browser arcade, how its port is verified, and the classic Pygbag build
 - [Contributing](CONTRIBUTING.md): bug reports, development setup, and compatibility requirements

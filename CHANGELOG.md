@@ -6,8 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The heist, a new browser game in development beside the released one: seeded
+  buildings, people with routines, a difficulty slider from 1 to 6, new pixel
+  art, computed sound and music, and a watch mode.
+- `ghostline.heist`, a training environment that runs the same JavaScript rules
+  in Node, with a NumPy learner and scripts to train, score and benchmark.
+
 ### Changed
 
+- The browser build opens the heist at `/`. The studio moves to `classic.html`, and
+  links made for it still work.
 - Put the game, mission objectives, controls, and six named levels first in the
   README and browser onboarding; refresh the animated gameplay preview.
 - Add `--level`, `--levels`, `--episodes-per-level`, and

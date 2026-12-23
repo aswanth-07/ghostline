@@ -50,6 +50,8 @@ name without touching the fingerprinted bytes, and reports the old label as
 - `training.md`: teacher, imitation lineage, seed namespaces, and evaluation.
 - `setup.md`: install, play, verify, train, record, and package.
 - `assets.md`: visual and audio workflow, with authorship disclosure.
+- `heist.md`: the new heist game in development, how to run and test it, and its
+  training environment.
 - `web-deployment.md`: static Pygbag/ONNX Runtime Web architecture, build,
   Chrome QA, and Vercel release.
 
