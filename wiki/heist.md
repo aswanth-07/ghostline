@@ -67,6 +67,7 @@ A few things worth knowing:
 - Red marks cost a heart. Blue marks are darts, which only slow your legs.
 - Guards run a little faster than you walk, so walking away does not work. Doors, corners, lockers, ducts and the pulse do.
 - Hearts come back while nobody sees or hunts you, fastest inside a locker.
+- Near people, a hiding place you can use wears a green edge. One where you were found wears a red edge and stays no use for 16 to 52 seconds, longer at a higher difficulty. Whoever found you looks in more of them for the rest of the night.
 - An alarm calms down after 10 to 15 quiet seconds, until the vault is open.
 
 ## Difficulty
@@ -91,11 +92,11 @@ One slider from 1.0 to 6.0 in steps of 0.1. Every rule that gets harder reads it
 
 ```bash
 node --test web/arcade/tests/*.test.js            # the game, the page and the earlier studio
-node web/arcade/src/heist/rl/check.mjs heist      # fourteen promises of the training environment
+node web/arcade/src/heist/rl/check.mjs heist      # sixteen promises of the training environment
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The game is three script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 238 KiB in this version. `heist-mind` holds the agents (20 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. The game can be played without the last two. The earlier studio keeps its limit of 200 KiB.
+The game is three script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 240 KiB in this version. `heist-mind` holds the agents (48 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. The game can be played without the last two. The earlier studio keeps its limit of 200 KiB.
 
 Four tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
@@ -110,19 +111,20 @@ How often scripted players get away, by difficulty, 24 generated buildings each 
 
 | Scripted player | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|
-| Runs past everyone | 42% | 33% | 25% | 8% | 0% | 0% |
-| Ordinary player | 92% | 92% | 58% | 33% | 8% | 0% |
+| Runs past everyone | 42% | 38% | 17% | 13% | 4% | 0% |
+| Ordinary player | 88% | 83% | 42% | 17% | 4% | 0% |
 
-They only use what a player could see. They say how the slider behaves, not how often people win.
+They only use what a player could see. They say how the slider behaves, not how often people win. Expert, the scripted agent that watch mode opens with, is stronger: in the same 24 buildings it got out of all of them at 1, 20 at 3 and 4 at 5.
 
 ## Train an agent on it
 
-An agent sees 693 numbers, all things a player could know, and presses the player's own buttons ten times a second. The rules run in Node; Python steps many games at once. The learner uses NumPy and needs neither PyTorch nor a graphics card. Install Ghostline as the [setup guide](setup.md) describes, have Node 22 on the path, and run:
+An agent sees 752 numbers, all things a player could know, and presses the player's own buttons ten times a second. The rules run in Node; Python steps many games at once. The learner uses NumPy and needs neither PyTorch nor a graphics card. Install Ghostline as the [setup guide](setup.md) describes, have Node 22 on the path, and run:
 
 ```bash
 python scripts/heist_quickstart.py                                          # look, act, train a minute, score
 python scripts/heist_train.py --minutes 20 --out runs/heist                 # lessons get harder by themselves
 python scripts/heist_eval.py walker careful runs/heist/policy.npz
+python scripts/heist_imitate.py --minutes 25 --out runs/lessons             # or first copy a skilled scripted player
 python scripts/heist_curve.py runs/heist                                    # a learning curve, from a run with --keep-every
 python scripts/heist_benchmark.py                                           # speed on your machine
 ```
@@ -147,7 +149,7 @@ The menus are painted on the canvas. `shell/dom.js` lays a real, invisible contr
 
 ## Not finished
 
-- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 33%, 8% and none of 24 buildings there.
+- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 17%, 4% and none of 24 buildings there.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
