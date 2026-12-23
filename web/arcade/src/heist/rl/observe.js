@@ -9,6 +9,7 @@
 //
 // Everything is in the world frame (+x right, +y down), because the moves are.
 import { HIT } from './geom.js';
+import { RUN, Ways } from './ways.js';
 import * as V from './adapter.js';
 
 export const VIEW = 440; // units a player sees around the runner
@@ -21,22 +22,23 @@ const SOUND_OF = { step: 0, dash: 0, land: 0, bump: 0, bark: 1, say: 1, radio: 1
 // name, rows, what each number in a row is
 const P = (list, pre) => list.map((n) => `${pre} ${n}`);
 export const FIELDS = [
-  ['self', 1, ['velocity x', 'velocity y', 'facing cos', 'facing sin', 'energy', 'health', 'can dash', 'light on me', 'noise I make', 'hidden', 'my locker is being opened', 'reeling from a hit', 'cannot be hit yet', 'blending in with staff', 'dragging someone', ...V.TOOLS.map((n) => `${n} left /3`), 'takedowns left /3', 'blows pass through me', 'legs slow from a dart', 'next heart growing back']],
-  ['hands', 1, ['hold progress', 'button still down', 'seconds left to hold, t / (t + 6)', ...P(V.PROMPTS, 'interact would:')]],
-  ['mission', 1, ['time left', 'time left, last 20 s', 'keys still needed /3', 'prize taken', 'loot carried /4', 'alarm 0', 'alarm 1', 'alarm 2', 'alarm 3', 'strongest suspicion of me', 'watched now', ...P(V.ACCESS, 'standing in a room that is')]],
+  ['self', 1, ['velocity x', 'velocity y', 'facing cos', 'facing sin', 'energy', 'health', 'can dash', 'light on me', 'noise I make', 'hidden', 'my locker is being opened', 'reeling from a hit', 'cannot be hit yet', 'blending in with staff', 'dragging someone', ...V.TOOLS.map((n) => `${n} left /3`), 'takedowns left /3', 'blows pass through me', 'legs slow from a dart', 'next heart growing back', 'seconds in this hiding place, t / (t + 10)']],
+  ['hands', 1, ['hold progress', 'button still down', 'seconds left to hold, t / (t + 6)', 'how shaken the vault is', 'the vault has called for help', ...P(V.PROMPTS, 'interact would:')]],
+  ['mission', 1, ['time left', 'time left, last 20 s', 'keys still needed /3', 'prize taken', 'loot carried /4', 'alarm 0', 'alarm 1', 'alarm 2', 'alarm 3', 'strongest suspicion of me', 'watched now', 'seconds since I was watched, t / (t + 10)', ...P(V.ACCESS, 'standing in a room that is')]],
   ['goals', GOALS, ['present', 'required', ...P(GOAL_KINDS, 'is'), 'direction cos', 'direction sin', 'straight distance', 'available now']],
   ['route', 1, ['on', 'next turn cos', 'next turn sin', 'next turn distance', 'walking distance to goal']],
   ['walls', RAYS, ['free distance to walk', 'closed door', 'hiding place', 'glass', 'low furniture']],
   ['sight', SIGHT, ['clear distance to look']],
-  ['people', PEOPLE, ['present', 'in view now', 'seconds since seen', 'dx', 'dy', 'closeness', 'velocity x', 'velocity y', 'looking cos', 'looking sin', 'awareness of me', 'sees me', 'about to strike', 'seconds until the blow', 'how far it reaches', ...P(V.BLOWS, 'blow is a'), ...P(V.KINDS, 'is'), ...P(V.MOOD_GROUPS, 'mood')]],
+  ['people', PEOPLE, ['present', 'in view now', 'seconds since seen', 'dx', 'dy', 'closeness', 'velocity x', 'velocity y', 'looking cos', 'looking sin', 'awareness of me', 'sees me', 'about to strike', 'seconds until the blow', 'how far it reaches', ...P(V.BLOWS, 'blow is a'), ...P(V.KINDS, 'is'), ...P(V.MOOD_GROUPS, 'mood'), 'lost their radio to me']],
   ['cameras', CAMERAS, ['present', 'dx', 'dy', 'closeness', 'looking cos', 'looking sin', 'awareness of me', 'sees me', 'switched off']],
   ['sounds', SOUNDS, ['present', 'direction cos', 'direction sin', 'loudness here', 'seconds ago', ...P(SOUND_KINDS, 'is')]],
   ['doors', DOORS, ['present', 'dx', 'dy', 'closeness', 'shut', 'locked']],
-  ['hides', HIDES, ['present', 'dx', 'dy', 'closeness']],
+  ['hides', HIDES, ['present', 'dx', 'dy', 'closeness', 'how recently I left it', 'no use for now: seconds left / 60']],
   ['gadgets', GADGETS, ['present', 'dx', 'dy', 'closeness', 'on or ready', ...P(V.GADGETS, 'is')]],
   ['darts', DARTS, ['present', 'dx', 'dy', 'flying cos', 'flying sin', 'seconds until it passes me']],
   ['danger', 9, ['in a visible watcher\'s cone if I step there (stay, then the 8 moves)']],
   ['blows', 9, ['in the way of a blow or dart I can see coming if I walk there (stay, then the 8 moves)']],
+  ['ways', 8, ['how far that way goes', 'a place out of sight that way', 'a hiding place that way', 'someone that way', 'head start on whoever is after me']],
   ['trail', 16, ['how recently I was there (8 moves at 50 units, then at 130)']],
 ];
 export const LAYOUT = (() => { let at = 0; return FIELDS.map(([name, rows, cols]) => { const o = { name, at, rows, cols: cols.length, columns: cols }; at += rows * cols.length; return o; }); })();
@@ -47,16 +49,17 @@ export const slot = (field, column) => { const l = LAYOUT.find((q) => q.name ===
 const RC = Float64Array.from({ length: RAYS }, (_, i) => Math.cos((i / RAYS) * Math.PI * 2)), RS = Float64Array.from({ length: RAYS }, (_, i) => Math.sin((i / RAYS) * Math.PI * 2));
 // moves: 0 stay, then 8 directions clockwise from right (+y is down)
 export const MOVES = Object.freeze([[0, 0], ...Array.from({ length: 8 }, (_, i) => { const a = (i * Math.PI) / 4; return [Math.round(Math.cos(a) * 1e6) / 1e6, Math.round(Math.sin(a) * 1e6) / 1e6]; })]);
-const TC = 32;
+const TC = 32, ways = new Ways();
 
 export class Perception {
   // memory: last-seen people, sounds that have ended and the trail. Turn it off
   // to study agents that must remember for themselves.
   constructor({ memory = true } = {}) { this.memory = memory; this.near = []; this.goalList = []; this.list = []; }
 
-  reset(sim, geo) {
-    this.sim = sim; this.geo = geo; this.time = 0;
+  reset(sim, geo, routes) {
+    this.sim = sim; this.geo = geo; this.routes = routes; this.time = 0; this.locked = new Uint8Array(sim.doors.length);
     this.seen = new Map(); this.camSeen = new Map(); this.heard = new Map(); this.lootKnown = new Set();
+    this.hidT = 0; this.x = sim.player.x; this.y = sim.player.y; this.vx = this.vy = 0; this.lastWatched = -1e9; this.left = new Map();
     this.tw = Math.ceil(geo.w / TC) + 1; this.th = Math.ceil(geo.h / TC) + 1;
     this.trail = new Float32Array(this.tw * this.th).fill(-1e9);
     this.syncDoors(); this.look();
@@ -69,6 +72,7 @@ export class Perception {
   // Every tick: ears, and where I have been.
   tick(dt) {
     const { sim } = this, p = sim.player; this.time += dt;
+    this.vx = (p.x - this.x) / dt; this.vy = (p.y - this.y) / dt; this.x = p.x; this.y = p.y; // what my legs achieve, walls included
     for (const e of sim.events) {
       const kind = SOUND_OF[e.type] ?? 4, someone = kind <= 1;
       if (!(e.loud > 0.02) || (someone && e.id === V.PLAYER)) continue;
@@ -79,6 +83,8 @@ export class Perception {
       this.heard.set(key, { x: e.x, y: e.y, here, t: this.time, kind, actor: someone ? e.id : -1 });
     }
     this.trail[((p.y / TC) | 0) * this.tw + ((p.x / TC) | 0)] = this.time;
+    if (V.watched(sim)) this.lastWatched = this.time;
+    this.hidT = p.hidden ? this.hidT + dt : 0; if (p.hide >= 0) this.left.set(p.hide, this.time);
   }
   // Every decision: eyes.
   look() {
@@ -103,16 +109,16 @@ export class Perception {
     const { sim, geo, time } = this, p = sim.player;
     out.fill(0, o, o + OBS_SIZE);
     let k = o + AT.self;
-    out[k++] = p.vx / TOP_SPEED; out[k++] = p.vy / TOP_SPEED; out[k++] = Math.cos(p.facing); out[k++] = Math.sin(p.facing);
+    out[k++] = Math.max(-2, Math.min(2, this.vx / TOP_SPEED)); out[k++] = Math.max(-2, Math.min(2, this.vy / TOP_SPEED)); out[k++] = Math.cos(p.facing); out[k++] = Math.sin(p.facing);
     out[k++] = p.energy; out[k++] = p.health / p.maxHealth; out[k++] = V.canDash(sim) ? 1 : 0; out[k++] = p.light; out[k++] = p.noise; out[k++] = p.hidden ? 1 : 0;
     out[k++] = p.burst > 0 ? 1 : 0; out[k++] = p.stagger > 0 ? 1 : 0; out[k++] = Math.min(1, p.safe / 60); out[k++] = p.crowd >= 2 ? 1 : 0; out[k++] = p.carrying !== null ? 1 : 0;
     for (const t of V.TOOLS) out[k++] = Math.min(1, V.toolCount(sim, t) / 3); out[k++] = Math.min(1, V.patches(sim) / 3);
-    out[k++] = V.untouchable(sim); out[k++] = V.slowed(sim); out[k++] = p.mend;
-    k = o + AT.hands; const q = V.promptOf(sim); out[k] = Math.min(1, V.holdProgress(sim)); out[k + 1] = V.buttonHeld(sim) ? 1 : 0; if (q >= 0) { const t = V.promptHold(sim); out[k + 2] = t / (t + 6); out[k + 3 + q] = 1; }
+    out[k++] = V.untouchable(sim); out[k++] = V.slowed(sim); out[k++] = p.mend; if (this.memory) out[k] = this.hidT / (this.hidT + 10);
+    k = o + AT.hands; const q = V.promptOf(sim); out[k] = Math.min(1, V.holdProgress(sim)); out[k + 1] = V.buttonHeld(sim) ? 1 : 0; if (q >= 0) { const t = V.promptHold(sim); out[k + 2] = t / (t + 6); if (V.PROMPTS[q] === 'vault') { out[k + 3] = V.vaultShake(sim); out[k + 4] = V.vaultCalled(sim); } out[k + 5 + q] = 1; }
     k = o + AT.mission;
     let keys = 0, loot = 0, prize = 0; for (const g of goals) { if (g.kind === 'key' && !g.done) keys++; if (g.kind === 'vault' && g.done) prize = 1; if (g.kind === 'loot' && g.done) loot++; }
     out[k++] = clock.left / clock.limit; out[k++] = Math.min(1, clock.left / 20); out[k++] = Math.min(1, keys / 3); out[k++] = prize; out[k++] = Math.min(1, loot / 4);
-    out[k + Math.min(3, sim.alarm.phase | 0)] = 1; k += 4; out[k++] = V.suspicion(sim); out[k++] = V.watched(sim) ? 1 : 0;
+    out[k + Math.min(3, sim.alarm.phase | 0)] = 1; k += 4; out[k++] = V.suspicion(sim); out[k++] = V.watched(sim) ? 1 : 0; { const t = time - this.lastWatched; out[k++] = this.memory ? t / (t + 10) : 0; }
     const room = V.roomAccess(sim); if (room >= 0) out[k + room] = 1;
     this._goals(out, o + AT.goals, goals);
     k = o + AT.route; if (route) { out[k] = 1; out[k + 1] = route.cos; out[k + 2] = route.sin; out[k + 3] = Math.min(1, route.near / VIEW); out[k + 4] = route.far / (route.far + 600); }
@@ -122,7 +128,7 @@ export class Perception {
       out[k++] = geo.ray(ex, ey, RC[i], RS[i], VIEW, true) / VIEW; const h = geo.hitKind; if (!(i & 1)) out[far + (i >> 1)] = geo.eye / VIEW;
       if (h === HIT.DOOR) out[k] = 1; else if (h === HIT.HIDE) out[k + 1] = 1; else if (h === HIT.GLASS) out[k + 2] = 1; else if (h === HIT.LOW) out[k + 3] = 1; k += 4;
     }
-    this._people(out, o + AT.people); this._cameras(out, o + AT.cameras); this._sounds(out, o + AT.sounds); this._doors(out, o + AT.doors); this._hides(out, o + AT.hides); this._gadgets(out, o + AT.gadgets); this._darts(out, o + AT.darts); this._danger(out, o + AT.danger); this._blows(out, o + AT.blows, o + AT.walls);
+    this._people(out, o + AT.people); this._cameras(out, o + AT.cameras); this._sounds(out, o + AT.sounds); this._doors(out, o + AT.doors); this._hides(out, o + AT.hides); this._gadgets(out, o + AT.gadgets); this._darts(out, o + AT.darts); this._danger(out, o + AT.danger); this._blows(out, o + AT.blows, o + AT.walls); this._ways(out, o + AT.ways, ex, ey);
     if (this.memory) {
       k = o + AT.trail;
       for (const r of [50, 130]) for (let m = 1; m < 9; m++) {
@@ -160,7 +166,7 @@ export class Perception {
       out[k] = 1; out[k + 1] = m.age < 0.001 ? 1 : 0; out[k + 2] = m.age / FADE; out[k + 3] = clip((m.x - p.x) / VIEW); out[k + 4] = clip((m.y - p.y) / VIEW); out[k + 5] = Math.exp(-m.d / 120);
       out[k + 6] = m.vx / TOP_SPEED; out[k + 7] = m.vy / TOP_SPEED; out[k + 8] = Math.cos(m.f); out[k + 9] = Math.sin(m.f); out[k + 10] = m.aw; out[k + 11] = m.age < 0.001 ? m.s : 0;
       if (m.b >= 0 && m.age < 0.001) { out[k + 12] = 1; out[k + 13] = Math.min(1, m.in); out[k + 14] = Math.min(1, m.r / 300); out[k + 15 + m.b] = 1; }
-      const q = k + 15 + V.BLOWS.length; out[q + m.k] = 1; out[q + V.KINDS.length + m.m] = 1;
+      const q = k + 15 + V.BLOWS.length; out[q + m.k] = 1; out[q + V.KINDS.length + m.m] = 1; out[q + V.KINDS.length + V.MOOD_GROUPS.length] = V.isMute(m.a);
     }
   }
   _cameras(out, k) {
@@ -186,9 +192,9 @@ export class Perception {
   // Hiding places in view that nobody is stuffed into, by where you stand to open them.
   _hides(out, k) {
     const { sim, geo } = this, p = sim.player, list = this.list; list.length = 0;
-    for (const h of sim.hides) { if (h.actor >= 0) continue; const x = h.sx - p.x, y = h.sy - p.y, d = x * x + y * y; if (d < VIEW * VIEW) list.push([d, x, y]); }
+    for (const h of sim.hides) { if (h.actor >= 0) continue; const x = h.sx - p.x, y = h.sy - p.y, d = x * x + y * y; if (d < VIEW * VIEW) list.push([d, x, y, h.id]); }
     list.sort((a, b) => a[0] - b[0]); let n = 0;
-    for (const [q, x, y] of list) { if (n === HIDES) break; if (!geo.clear(p.x, p.y, p.x + x, p.y + y)) continue; out[k] = 1; out[k + 1] = x / VIEW; out[k + 2] = y / VIEW; out[k + 3] = Math.exp(-Math.sqrt(q) / 120); k += 4; n++; }
+    for (const [q, x, y, id] of list) { if (n === HIDES) break; if (!geo.clear(p.x, p.y, p.x + x, p.y + y)) continue; out[k] = 1; out[k + 1] = x / VIEW; out[k + 2] = y / VIEW; out[k + 3] = Math.exp(-Math.sqrt(q) / 120); if (this.memory) out[k + 4] = Math.exp(((this.left.get(id) ?? -1e9) - this.time) / 10); out[k + 5] = Math.min(1, V.spoilt(sim, id) / 60); k += COLS.hides; n++; }
   }
   _gadgets(out, k) {
     const { sim, geo } = this, p = sim.player, list = this.list; list.length = 0;
@@ -216,6 +222,14 @@ export class Perception {
     };
     for (const m of this.near) if (m.b >= 0 && m.age < 0.001) { const dart = V.BLOWS[m.b] === 'dart', d = Math.hypot(p.x - m.x, p.y - m.y); line(m.x, m.y, Math.cos(m.a.facing), Math.sin(m.a.facing), dart ? 300 : Math.max(0, m.r - 26), dart ? 13 : 26, m.in + (dart ? d / 430 : 0.08)); }
     for (const [, dx, dy, vx, vy] of this.flying) { const v = Math.hypot(vx, vy) || 1, t = -(dx * vx + dy * vy) / (v * v); if (t > 0) line(p.x + dx, p.y + dy, vx / v, vy / v, 300, 13, t); }
+  }
+  // Which way could I run: see ways.js. People count from where they were last seen.
+  _ways(out, k, x, y) {
+    const { sim, near, locked } = this, people = [], hides = [];
+    for (const m of near) if (m.m !== 3 && m.age < 3) people.push({ x: m.x, y: m.y, hunts: m.m === 2, guards: V.isThreat(m.a) });
+    for (const h of sim.hides) if (h.actor < 0 && !V.spoilt(sim, h.id) && Math.abs(h.sx - x) < RUN && Math.abs(h.sy - y) < RUN) hides.push({ x: h.sx, y: h.sy });
+    for (let i = 0; i < locked.length; i++) locked[i] = V.doorLocked(sim, sim.doors[i]) ? 1 : 0;
+    ways.write(out, k, this.routes, x, y, { people, hides, locked, shut: this.geo.shut });
   }
   _danger(out, k) {
     const { sim } = this, p = sim.player;
