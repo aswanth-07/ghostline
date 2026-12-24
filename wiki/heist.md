@@ -80,6 +80,8 @@ One slider from 1.0 to 6.0 in steps of 0.1. Every rule that gets harder reads it
 
 `generateLevel(seed, difficulty, theme)` returns plain data: walls as closed loops at any angle, rooms, doors, furniture, lamps, and the spots people have a reason to visit. No tiles. There are six styles (skyline, neon, greenhouse, cryo, foundry, core), each with several floor plans, and three nights in four have something going on: builders, a party, a power fault, cleaning, a delivery or a late shift. The seed picks the style unless you name one.
 
+A seed gives the same building in every browser. The code that draws buildings never draws a random number inside a sort, and it takes sines, angles and distances from `level/exact.js`, which only adds, subtracts, multiplies, divides and takes square roots. A test keeps it that way. Buildings made by Chrome's engine and by Safari's were compared piece by piece; Firefox was not tried.
+
 `freshSeed(random, recent)` picks a seed whose building differs from the last few, so the dice never deal the same place twice in a row. `node web/arcade/dev/plan.mjs out.png '42:3,43:3:cryo'` draws floor plans.
 
 ## Links
@@ -96,7 +98,7 @@ node web/arcade/src/heist/rl/check.mjs heist      # sixteen promises of the trai
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The game is three script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 240 KiB in this version. `heist-mind` holds the agents (48 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. The game can be played without the last two. The earlier studio keeps its limit of 200 KiB.
+The game is three script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 242 KiB in this version. `heist-mind` holds the agents (48 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. The game can be played without the last two. The earlier studio keeps its limit of 200 KiB.
 
 Four tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
@@ -107,14 +109,14 @@ node web/arcade/dev/plan.mjs plans.png '1:1,2:3,3:5'            # floor plans, a
 node web/arcade/tools/film.mjs out.mp4 script.mjs               # films the real game with its sound
 ```
 
-How often scripted players get away, by difficulty, 24 generated buildings each on 23 December 2026 (`measure.mjs --level gen --n 24 --skills rusher,average`):
+How often scripted players get away, by difficulty, 24 generated buildings each on 24 December 2026 (`measure.mjs --level gen --n 24 --skills rusher,average`):
 
 | Scripted player | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|
-| Runs past everyone | 42% | 38% | 17% | 13% | 4% | 0% |
-| Ordinary player | 88% | 83% | 42% | 17% | 4% | 0% |
+| Runs past everyone | 42% | 33% | 8% | 4% | 4% | 0% |
+| Ordinary player | 92% | 79% | 42% | 29% | 13% | 0% |
 
-They only use what a player could see. They say how the slider behaves, not how often people win. Expert, the scripted agent that watch mode opens with, is stronger: in the same 24 buildings it got out of all of them at 1, 20 at 3 and 4 at 5.
+They only use what a player could see. They say how the slider behaves, not how often people win. Expert, the scripted agent that watch mode opens with, is stronger: in the same 24 buildings it got out of all of them at 1, 15 at 3 and 5 at 5.
 
 ## Train an agent on it
 
@@ -143,13 +145,13 @@ python scripts/heist_benchmark.py                                           # sp
 | `rl/` | the training environment and the agents you can watch | the contract; `source.js` loads the game |
 | `shell/` | loop, input, menus, display | all of them, through `parts.js` alone |
 
-The same level, options and inputs give the same night to the bit. `sim.snapshot()` and `sim.restore()` copy a night at any moment.
+The same level, options and inputs give the same night to the bit in the same browser engine. The rules still use the built-in maths functions, so now and then a night can end a little differently in another one. `sim.snapshot()` and `sim.restore()` copy a night at any moment.
 
 The menus are painted on the canvas. `shell/dom.js` lays a real, invisible control over each one, so the keyboard, touch and screen readers get ordinary buttons and a range input. `App` in `shell/app.js` never touches the page, which is why whole runs can be tested and filmed in Node.
 
 ## Not finished
 
-- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 17%, 4% and none of 24 buildings there.
+- The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 29%, 13% and none of 24 buildings there.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
 - No trained agent ships with it. Watch mode plays scripted agents.
