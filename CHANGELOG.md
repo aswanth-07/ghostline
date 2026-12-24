@@ -11,7 +11,7 @@ All notable changes to this project are documented here. The format follows
 - The heist, a new browser game in development beside the released one: seeded
   buildings in six styles, nights with an event, people with routines, a
   difficulty slider from 1 to 6, new pixel art, computed sound and music, and a
-  watch mode.
+  watch mode that opens with a trained agent.
 - Gamepad support, sneaking, tools, a floor plan and shared links to one building
   in the heist.
 - `ghostline.heist`, a training environment that runs the same JavaScript rules

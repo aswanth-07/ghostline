@@ -1,6 +1,6 @@
 ---
 title: The heist game
-updated: 2026-12-23
+updated: 2026-12-24
 status: in development
 ---
 
@@ -24,7 +24,7 @@ You break into a building at night. Take the keys, open the vault, and reach a w
 - **People** have a job, a route and a mood. Guards take breaks, talk, walk dogs and notice what is out of place: an open door, a dark lamp, a missing key. They search from the last place somebody saw you, and they do not know where you are otherwise.
 - **Difficulty** is one slider from 1 to 6 in steps of 0.1. It changes how sharp, connected and stubborn the people are, the number of keys, and the time until morning, without jumps between settings.
 - **Pictures and sound** are computed in the page. Characters, furniture, lighting, effects, ambience and music use no image or audio files.
-- **Watch mode** lets an agent play the same building with the same rules. You can see only what it knows, follow a guard, change the speed, or take over.
+- **Watch mode** lets an agent play the same building with the same rules. It opens with Prodigy, an agent that learned by playing. You can see only what it knows, follow a guard, change the speed, or take over.
 
 ## Play it locally
 
@@ -98,7 +98,7 @@ node web/arcade/src/heist/rl/check.mjs heist      # sixteen promises of the trai
 python -m pytest -q tests/test_heist_env.py       # the Python side
 ```
 
-The game is three script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 242 KiB in this version. `heist-mind` holds the agents (48 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. The game can be played without the last two. The earlier studio keeps its limit of 200 KiB.
+The game is four script files. `heist` is the first load, and the build fails when it passes 256 KiB gzip; it is 242 KiB in this version. `heist-mind` holds the agents (50 KiB, from `shell/mind.js`) and arrives right after the title shows. `heist-sound` (47 KiB) arrives at the first key press. `heist-brain` (360 KiB, from `shell/brain.js`) is what the trained agent learned, and arrives only when somebody watches it. The game can be played without the last three. The earlier studio keeps its limit of 200 KiB.
 
 Four tools help with tuning. Drawing needs `@napi-rs/canvas`, either installed in the project or in a folder that `GHOSTLINE_CANVAS` names.
 
@@ -116,7 +116,7 @@ How often scripted players get away, by difficulty, 24 generated buildings each 
 | Runs past everyone | 42% | 33% | 8% | 4% | 4% | 0% |
 | Ordinary player | 92% | 79% | 42% | 29% | 13% | 0% |
 
-They only use what a player could see. They say how the slider behaves, not how often people win. Expert, the scripted agent that watch mode opens with, is stronger: in the same 24 buildings it got out of all of them at 1, 15 at 3 and 5 at 5.
+They only use what a player could see. They say how the slider behaves, not how often people win. The agents in watch mode are stronger. In the same 24 buildings Prodigy, the trained one, got out of 24 at 1, 24 at 2, 18 at 3, 15 at 4, 12 at 5 and 3 at 6. Expert, the script that first taught it, got out of 14 at 3 and 4 at 5.
 
 ## Train an agent on it
 
@@ -131,7 +131,7 @@ python scripts/heist_curve.py runs/heist                                    # a 
 python scripts/heist_benchmark.py                                           # speed on your machine
 ```
 
-`gym.make("ghostline/Heist-v0", difficulty=3.4)` gives the Gymnasium version after `import ghostline.heist.gym_env`. The [training notes](../src/ghostline/heist/README.md) cover the actions, the observation, rewards, the lessons, fixed test buildings and replays.
+`gym.make("ghostline/Heist-v0", difficulty=3.4)` gives the Gymnasium version after `import ghostline.heist.gym_env`. The [training notes](../src/ghostline/heist/README.md) cover the actions, the observation, rewards, the lessons, fixed test buildings, replays, and how the trained agent in watch mode was made.
 
 ## How the code is laid out
 
@@ -145,7 +145,7 @@ python scripts/heist_benchmark.py                                           # sp
 | `rl/` | the training environment and the agents you can watch | the contract; `source.js` loads the game |
 | `shell/` | loop, input, menus, display | all of them, through `parts.js` alone |
 
-The same level, options and inputs give the same night to the bit in the same browser engine. The rules still use the built-in maths functions, so now and then a night can end a little differently in another one. `sim.snapshot()` and `sim.restore()` copy a night at any moment.
+The same level, options and inputs give the same night to the bit in every browser engine, because the rules and the agents take their sines, angles and distances from `level/exact.js` as well. 48 whole nights played by Prodigy ended in the same second and on the same spot in Chrome's engine and in Safari's; Firefox was not tried. `sim.snapshot()` and `sim.restore()` copy a night at any moment.
 
 The menus are painted on the canvas. `shell/dom.js` lays a real, invisible control over each one, so the keyboard, touch and screen readers get ordinary buttons and a range input. `App` in `shell/app.js` never touches the page, which is why whole runs can be tested and filmed in Node.
 
@@ -154,5 +154,5 @@ The menus are painted on the canvas. `shell/dom.js` lays a real, invisible contr
 - The slider is still being tuned. 4 to 6 may be too hard for a person: the ordinary scripted player got out of 29%, 13% and none of 24 buildings there.
 - Nobody has yet tried it on a phone, with a real gamepad, or judged the sound by ear. It has been played with a keyboard and watched in one desktop browser.
 - The Gymnasium class is tested against a stand-in for the library, not the real one.
-- No trained agent ships with it. Watch mode plays scripted agents.
+- The trained agent is still caught often from 4 up, and it has no memory of its own beyond what the environment keeps for it.
 - It is on a branch. The public site still serves the earlier studio.
