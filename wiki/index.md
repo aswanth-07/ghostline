@@ -1,6 +1,6 @@
 ---
 title: Ghostline Wiki
-updated: 2026-07-29
+updated: 2026-12-26
 status: active
 ---
 
@@ -14,6 +14,10 @@ recurrent policy.
 Human play and policy control run the same simulation, read the same structured
 observation, and choose from the same 36 semantic actions. Nothing the policy
 sees is hidden from a player.
+
+All of that describes the original, 1.0. The game people land on today is
+[the heist](heist.md), a second single-player game with its own rules, agents and
+training environment. The decisions below are the original's.
 
 ## Frozen product decisions
 
@@ -45,21 +49,21 @@ name without touching the fingerprinted bytes, and reports the old label as
 
 ## Pages
 
+- `heist.md`: the browser game on the front page of the site, its rules, agents,
+  code and training environment.
+- `heist-art.md`: how the heist is drawn: the rules of the look, the six styles, and
+  how to add a prop, a floor, a person or a pose.
 - `implementation.md`: simulation, generator, presentation, and the public
   contract.
 - `training.md`: teacher, imitation lineage, seed namespaces, and evaluation.
 - `setup.md`: install, play, verify, train, record, and package.
 - `assets.md`: visual and audio workflow, with authorship disclosure.
-- `heist.md`: the new heist game in development, how to run and test it, and its
-  training environment.
-- `heist-art.md`: how the heist is drawn: the rules of the look, the six styles, and
-  how to add a prop, a floor, a person or a pose.
 - `web-deployment.md`: static Pygbag/ONNX Runtime Web architecture, build,
   Chrome QA, and Vercel release.
 
 ## Related research
 
-This repository is the finished single-agent v1 release. The separate
+This repository holds the finished v1 release and the heist, both for one player. The separate
 [`ghostline-marl`](https://github.com/aswanth-07/ghostline-marl) repository
 contains the active multi-agent adversarial research track. It is intentionally
 kept separate and does not claim a validated result yet.

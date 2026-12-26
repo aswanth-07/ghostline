@@ -100,10 +100,17 @@ export function setRoomLight(sim, room, on, x, y, mine) {
   for (const l of sim.lights) if (l.room === room) { setLamp(sim, l, on); l.until = 0; }
   sim.roomLit[room] = on ? 1 : 0; for (const s of sim.switches) if (s.room === room) s.on = on;
   sim.emit(on ? 'light_on' : 'light_off', x, y, room, 0.2);
-  if (on) sim.clearEvidence('light', room); else if (mine) { const h = sim.world.heart[room]; sim.addEvidence('light', room, h.x, h.y, 0.4); }
+  if (on) sim.clearEvidence('light', room); else if (mine) { const h = sim.world.heart[room] || { x, y }; sim.addEvidence('light', room, h.x, h.y, 0.4); }
 }
 // e to the power of -x, for x from 0 to about 10.
 export function fade(x) { const y = -x / 64; let v = 1 + y * (1 + y / 2 * (1 + y / 3 * (1 + y / 4 * (1 + y / 5 * (1 + y / 6 * (1 + y / 7)))))); for (let i = 0; i < 6; i++) v *= v; return v; }
+// Smoke between two points? An arm's length you can still see through it. The dog
+// goes by nose, and the drone by heat.
+export function veiled(sim, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy; if (l2 < 34 * 34) return false; const l = Math.sqrt(l2);
+  for (const c of sim.clouds) { const on = ((c.x - ax) * dx + (c.y - ay) * dy) / l, off = ((c.x - ax) * dy - (c.y - ay) * dx) / l, h2 = c.r * c.r - off * off; if (h2 <= 0) continue; const h = Math.sqrt(h2); if (Math.min(l, on + h) - Math.max(0, on - h) > 26) return true; }
+  return false;
+}
 export function lightAt(sim, x, y) {
   const w = sim.world, cx = (x / LIGHT) | 0, cy = (y / LIGHT) | 0; if (cx < 0 || cy < 0 || cx >= w.lw || cy >= w.lh) return 0;
   const c = cy * w.lw + cx, r = w.lightRoom[c];
@@ -129,7 +136,7 @@ export function stepLights(sim) {
 export function makeCameras(sim, share) {
   const all = sim.level.cameras, want = Math.min(all.length, Math.floor(sim.T.cameras * sim.scale * share + sim.rand() * (share > 0 ? 1 : 0)));
   const pick = all.map((c) => ({ c, k: sim.rand() + (sim.valueNear(c.x, c.y) ? 0.35 : 0) })).sort((a, b) => b.k - a.k || a.c.id - b.c.id).slice(0, want).map((q) => q.c).sort((a, b) => a.id - b.id);
-  sim.cameras = pick.map((c, i) => ({ ...c, id: i, mount: c.id, look: c.facing, cone: 0.42, t: sim.rand() * 20, hold: 0, awareness: 0, sees: false, lock: false, off: 0, call: 0, sayAt: 0 }));
+  sim.cameras = pick.map((c, i) => ({ ...c, id: i, mount: c.id, look: c.facing, cone: 0.42, t: sim.rand() * 20, hold: 0, awareness: 0, sees: false, lock: false, off: 0, call: 0, sayAt: 0, hide: -1 }));
 }
 export function stepCameras(sim) {
   const p = sim.player, T = sim.T;
@@ -144,7 +151,7 @@ export function stepCameras(sim) {
     let sees = false;
     if (!p.hidden) {
       const dx = p.x - c.x, dy = p.y - c.y, d = hypot(dx, dy);
-      if (d < c.range && Math.abs(wrap(atan2(dy, dx) - c.look)) < c.cone && sim.world.clear(c.x, c.y, p.x, p.y, sim.shut)) sees = true;
+      if (d < c.range && Math.abs(wrap(atan2(dy, dx) - c.look)) < c.cone && sim.world.clear(c.x, c.y, p.x, p.y, sim.shut) && !(sim.clouds.length && veiled(sim, c.x, c.y, p.x, p.y))) sees = true;
     }
     if (sees && !c.sees && c.awareness < 0.05) sim.emit('camera_notice', c.x, c.y, i, 0.4);
     c.sees = sees;
@@ -153,8 +160,8 @@ export function stepCameras(sim) {
     if (!sees && c.awareness > 0) c.hold = 20;
     if (c.awareness >= 1 && !c.lock) { c.lock = true; c.call = sim.tick + secs(T.cameraCall); sim.emit('camera_lock', c.x, c.y, i, 0.8); sim.stats.cameraLocks++; }
     if (c.awareness < 0.4) c.lock = false;
-    if (sees && c.lock) { c.seenX = p.x; c.seenY = p.y; }
-    if (c.call && sim.tick >= c.call) { c.call = 0; sim.report({ kind: 'camera', x: c.seenX, y: c.seenY, vx: 0, vy: 0, sure: 0.85, by: -1 }); }
+    if (sees && c.lock) { c.seenX = p.x; c.seenY = p.y; c.hide = p.hide; }
+    if (c.call && sim.tick >= c.call) { c.call = 0; sim.report({ kind: 'camera', x: c.seenX, y: c.seenY, vx: 0, vy: 0, sure: 0.85, by: -1, hide: c.hide }); }
   }
 }
 

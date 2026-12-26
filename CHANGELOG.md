@@ -8,10 +8,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- The heist, a new browser game in development beside the released one: seeded
+- The heist, a new browser game beside the released one and now the front page: seeded
   buildings in six styles, nights with an event, people with routines, a
   difficulty slider from 1 to 6, new pixel art, computed sound and music, and a
   watch mode that opens with a trained agent.
+- Fighting back in the heist: a shove that floors somebody off balance and meets a
+  swing, batons and stun guns taken from guards, asleep or floored, smoke, and glue.
+  Guards block, step aside, pick up dropped weapons and trip.
+- Places to put a sleeping guard, in every building: skips, laundry carts, trunks and
+  soil bins that take two, laundry chutes, and sofas and chairs where they look like
+  somebody having a nap. Guards go to look for a colleague who has gone quiet, and a
+  guard shoved into an open skip goes in head first.
+- Ways to mislead people: slam a shut locker, throw a coin or leave a phone ringing,
+  and a guard who has lost you goes to look. Each believes the same trick less every time.
+- A getaway: every way out is a real door with a sign and a lamp for each key, and
+  leaving through one shows the keys going in, the bolts drawing back and a ride away,
+  with eight rides for nine kinds of exit.
+- One next thing to do, always: the nearest key, the vault or the way out, with a
+  marked way there that turns red where somebody is looking, footsteps heard through a
+  wall, and a red figure where the guards think you are.
+- Key names on the icons of what your hands can do.
+- Scout, an agent who is told nothing about the building and has to look, listen and
+  remember. Watch mode opens with it, and *Who to watch?* names the other four.
+  `rl/nights.mjs` scores the watched agents on nights they never saw.
 - Gamepad support, sneaking, tools, a floor plan and shared links to one building
   in the heist.
 - `ghostline.heist`, a training environment that runs the same JavaScript rules
@@ -29,9 +48,22 @@ All notable changes to this project are documented here. The format follows
 - Label native Agent Lab history as recent runs, since its entries are not
   necessarily from the same map seed.
 - Correct training examples and document all six fingerprinted source modules.
+- A hiding place in the heist hides you only while nobody knows. A guard who saw you go
+  in, or was told by staff who did, comes and pulls you out; press as the door gives to
+  push past.
+- The heist's dash is a roll that bends with the stick, works out of a stagger and
+  chains, and guards have weight: a missed blow carries them past you and leaves them
+  open. `F` now strikes; use is `E` or `Enter`.
+- Going through a vent in the heist is one smooth move, and nobody freezes while a key
+  is taken.
+- Building the page takes a second or two instead of two and a half minutes.
 
 ### Fixed
 
+- A dash or a blow pressed just as a heist ends no longer skips its results, and a
+  gamepad button still held from the night presses nothing in a menu.
+- Staff who saw which locker the runner is in tell a guard once. They used to cry out
+  up to ten times a second, and the guard they told kept starting over and never came.
 - Preserve asset-consumer errors while falling back cleanly when package resources
   are unavailable.
 - Remove the model loader's circular dependency on imitation training code.

@@ -1,5 +1,6 @@
 // The renderer: it draws any building in any style, only ever reads the game,
 // loads without holding a frame up, and never puts one label over another.
+import { Senses } from '../src/heist/render/senses.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -59,7 +60,7 @@ test('a lamp keeps its old picture while a door swings', () => {
 test('the agent’s view is drawn from its own numbers, and hides what is not in them', () => {
   const { level, sim } = start(3, 3), r = new HeistRenderer({ createCanvas }); r.setLevel(level, sim); r.iris = Infinity; const p = sim.player, other = sim.actors[0], rows = 32;
   const fields = [['walls', rows, ['free distance to walk', 'closed door', 'hiding place', 'glass', 'low furniture']], ['people', 2, ['present', 'in view now', 'seconds since seen', 'dx', 'dy', 'awareness of me']], ['danger', 9, ['in a cone']]]; let size = 0; const layout = fields.map(([name, n, columns]) => { const l = { name, at: size, rows: n, cols: columns.length, columns }; size += n * columns.length; return l; });
-  const data = new Float32Array(size); for (let i = 0; i < rows; i++) data[i * 5] = 0.2; const senses = { data, layout, view: 440, x: p.x, y: p.y, choice: [3, 0, 0] }; other.x = p.x + 60; other.y = p.y; const keep = copy([sim.player, sim.actors]);
+  const data = new Float32Array(size); for (let i = 0; i < rows; i++) data[i * 5] = 0.2; const senses = { Lens: Senses, data, layout, view: 440, x: p.x, y: p.y, choice: [3, 0, 0] }; other.x = p.x + 60; other.y = p.y; const keep = copy([sim.player, sim.actors]);
   const frame = (o) => { for (let i = 0; i < 40; i++) { r.update(1 / 60, sim, o); r.draw(screen, 1280, 720, sim, o); } }; const veil = (x, y) => { const s = r.senses, w = s.c.width, X = Math.floor(r.view.X), Y = Math.floor(r.view.Y); return s.d[(Math.round(y) - Y) * w + Math.round(x) - X] >>> 24; };
   frame({ senses }); assert.ok(veil(p.x, p.y + 30) < 40, 'what it sees stays bright'); for (const [x, y] of [[0, -110], [110, 0], [-110, 20], [0, 120]]) assert.ok(veil(p.x + x, p.y + y) > 180, 'the rest is dark'); assert.equal(r.senses.known(sim).size, 0, 'nobody is marked who is not in the numbers');
   const k = layout[1].at; data.set([1, 1, 0, 60 / 440, 0, 0.5], k); frame({ senses }); assert.ok(r.senses.known(sim).has(other)); assert.equal(copy([sim.player, sim.actors]), keep, 'the game was changed'); frame({}); assert.equal(r.senses.k, 0, 'and it goes away again');
@@ -86,20 +87,25 @@ test('a dart is followed to its end, and a numbed runner shows it', () => {
   const n = r.fx.rays.length; sim.shots = []; step(); assert.equal(r.fx.darts.size, 0); assert.equal(r.fx.rays.length, n + 1, 'it breaks on the wall'); sim.shots = [{ ...z, id: 8, x: p.x - 8, y: p.y }]; step(); sim.shots = []; p.slow = 60; r.ingest([{ type: 'hit', x: p.x, y: p.y, id: 1, loud: 0.5, text: 'dart' }], sim); assert.equal(r.fx.words.at(-1).text, 'Stunned'); assert.equal(r.fx.darts.size, 0); step();
 });
 
-test('in an air duct the runner crawls inside it, and sees only what the far grating shows', () => {
+test('a vent is one move: a leap in, a crawl and a climb out, with no jump anywhere', () => {
   let level, sim, seed = 4; do ({ level, sim } = start(seed++, 3, 'skyline')); while (!sim.vents.length && seed < 40); assert.ok(sim.vents.length, 'some building has ducts');
   const r = new HeistRenderer({ createCanvas }), p = sim.player, v = sim.vents[0]; r.setLevel(level, sim); p.x = v.outX; p.y = v.outY; let ticks = 0, most = 0; const step = (press) => { sim.step({ ...STILL, interact: press }); r.ingest(sim.events, sim); r.update(1 / 60, sim, {}); r.draw(screen, 1280, 720, sim, {}); };
   for (let i = 0; i < 90 && !p.duct; i++) step(1); assert.ok(p.duct, 'the runner climbs in');
-  while (p.duct && ticks++ < 400) { step(0); if (!p.duct) break; assert.ok(r.tin, 'the duct is drawn'); assert.ok(!r.stage(sim, () => true, r.time).some((it) => it.id === 'player'), 'not among the furniture'); assert.ok(r.duct.u >= most); most = r.duct.u; }
-  assert.ok(most > 0.9); step(0); assert.equal(r.duct, null); assert.equal(r.tin, null, 'and it is forgotten afterwards'); assert.ok(r.stage(sim, () => true, r.time).some((it) => it.id === 'player'), 'back on their feet');
+  const n = p.duct.n, seen = [], him = () => r.stage(sim, () => true, r.time).find((it) => it.id === 'player'), eye = () => [r.duct.cx, r.duct.cy]; let was = eye(), far = 0, feet = him();
+  while (r.duct && ticks++ < 400) {
+    const d = r.duct, now = eye(), it = him(); far = Math.max(far, Math.hypot(now[0] - was[0], now[1] - was[1])); was = now; assert.ok(d.u >= most); most = d.u; assert.ok(d.s1 > -9 && d.s1 < d.far + 1, 'never past the end of the duct');
+    seen.push(d.body ? d.body.pose : 'crawl'); assert.equal(Boolean(it), Boolean(d.body), 'in the duct they are not among the furniture'); assert.ok(it || d.show > 0.5, 'and never out of sight'); if (it && feet) assert.ok(Math.hypot(it.x - feet.x, it.at - feet.at) < 9, 'no jump in one frame'); feet = it; step(0);
+  }
+  assert.deepEqual(seen.filter((q, i) => q !== seen[i - 1]), ['dive', 'crawl', 'climb']); assert.ok(seen.filter((q) => q === 'climb').length > 12); assert.ok(far < 8, `the eye never leaps (${far.toFixed(1)})`); assert.ok(seen.length > n);
+  assert.ok(most > 0.9); step(0); assert.equal(r.duct, null); assert.equal(r.vents.tin, null, 'and it is forgotten afterwards'); assert.deepEqual(r.vents.lids, [], 'both gratings are shut'); assert.ok(him(), 'back on their feet');
 });
 
-test('somebody knocked out falls, lies, is hauled by the shoulders and sits up dazed', () => {
+test('somebody knocked out falls, lies, is hauled by the shoulders and gets back up', () => {
   const { level, sim } = start(4, 2, 'skyline'), r = new HeistRenderer({ createCanvas }), p = sim.player, a = sim.actors.find((q) => q.kind === 'guard'); r.setLevel(level, sim);
   for (const q of sim.actors) q.gone = q !== a; p.x = a.x - 18; p.y = a.y; a.facing = 1; const pose = () => r.stance(a, false, r.walk.get(a.id), sim)[0], step = (n, input = STILL) => { for (let i = 0; i < n; i++) { sim.step(input); r.ingest(sim.events, sim); r.update(1 / 60, sim, {}); } };
   step(1); sim.knockOut(a.id); a.upAt = 1e9; step(4); assert.equal(pose(), 'fall'); step(40); assert.equal(pose(), 'down'); assert.equal(r.walk.get(a.id).lies.at, 1, 'as they fell');
   p.carrying = a.id; a.dragged = true; step(30, { ...STILL, moveX: -1 }); if (p.carrying !== null) { const [mine, look] = r.stance(p, true, r.walk.get('player'), sim), to = Math.atan2(a.y - p.y, a.x - p.x); assert.equal(mine, 'haul'); assert.ok(Math.cos(look - to) > 0.99, 'facing them'); assert.ok(Math.cos(r.walk.get(a.id).lies.at - to) > 0.9, 'head toward the runner'); }
-  p.carrying = null; a.dragged = false; p.x += 4000; const was = r.walk.get(a.id).lies.at; a.upAt = sim.tick; step(12); assert.equal(pose(), 'down'); assert.equal(r.walk.get(a.id).lies.at, was, 'no spinning on the floor'); step(34); assert.equal(a.mode, 'wake'); assert.equal(pose(), 'daze');
+  p.carrying = null; a.dragged = false; p.x += 4000; const was = r.walk.get(a.id).lies.at; a.upAt = sim.tick; step(12); assert.equal(pose(), 'rise'); assert.equal(r.walk.get(a.id).lies.at, was, 'no spinning on the floor'); step(40); assert.equal(a.mode, 'wake'); assert.equal(pose(), 'brace');
 });
 
 test('a dog sleeps curled up with its face in view, a frightened cleaner hides their head, and a dog at heel still sits', () => {

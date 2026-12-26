@@ -239,5 +239,5 @@ import { readFileSync } from 'node:fs'; const { Policy } = await import(process.
 const { file, obs, mask } = JSON.parse(readFileSync(process.argv[2])); const p = new Policy(JSON.parse(readFileSync(file))); console.log(JSON.stringify(obs.map((o, i) => p.forward(Float32Array.from(o), mask[i]).flatMap((q) => [...q]))));
 """
     (tmp_path / "in.json").write_text(json.dumps({"file": str(tmp_path / "p.json"), "obs": obs.tolist(), "mask": mask.tolist()}))
-    out = subprocess.run(["node", "--input-type=module", "-e", script, str(find_worker().parent / "policy.js"), str(tmp_path / "in.json")], capture_output=True, text=True, check=True)
+    out = subprocess.run(["node", "--input-type=module", "-e", script, (find_worker().parent / "policy.js").as_uri(), str(tmp_path / "in.json")], capture_output=True, text=True, check=True)
     np.testing.assert_allclose(json.loads(out.stdout), np.exp(policy.log_probs(obs, mask)), atol=1e-4)

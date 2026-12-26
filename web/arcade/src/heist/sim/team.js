@@ -20,8 +20,9 @@ const idle = (a) => (a.kind === 'guard' || a.kind === 'captain') && !a.down && !
 
 export function report(sim, r) {
   const by = r.by >= 0 ? sim.actors[r.by] : null; if (by && (by.mute || jammed(sim, by.x, by.y))) return false;
-  const last = sim.lastReport; if (last && sim.tick - last.tick < 150 && last.kind === r.kind && hypot(last.x - r.x, last.y - r.y) < 160) return true;
-  if (last && r.kind === 'seen' && last.kind === 'seen' && sim.tick - last.tick < 480 && hypot(last.x - r.x, last.y - r.y) < 280) { last.x = r.x; last.y = r.y; sim.alarm.quiet = 0; belief(sim, r.x, r.y); return true; } // everyone knows already
+  const hide = r.hide ?? (by ? by.hideId : -1), fresh = hide >= 0 && !sim.actors.some((a) => a !== by && a.hideId === hide && !a.down); if (hide >= 0) sim.tip(hide, by, 900);
+  const last = sim.lastReport; if (!fresh && last && sim.tick - last.tick < 150 && last.kind === r.kind && hypot(last.x - r.x, last.y - r.y) < 160) return true;
+  if (!fresh && last && r.kind === 'seen' && last.kind === 'seen' && sim.tick - last.tick < 480 && hypot(last.x - r.x, last.y - r.y) < 280) { last.x = r.x; last.y = r.y; sim.alarm.quiet = 0; belief(sim, r.x, r.y); return true; } // everyone knows already
   const T = sim.T, room = roomOf(sim, r.x, r.y); sim.lastReport = { ...r, room, tick: sim.tick }; sim.radioAt = sim.tick; sim.stats.reports++;
   if (by) { const key = r.kind === 'odd' ? 'call_odd' : r.kind === 'running' ? 'call_run' : r.kind === 'down' ? 'call_down' : r.kind === 'vault' || r.kind === 'theft' ? 'call_vault' : 'call_seen'; if (r.kind !== 'theft') sim.say(by, key, { room: sim.roomName(room), name: r.who || by.name }, true); else sim.say(by, 'hm_gone', null, true); }
   sim.emit('radio', by ? by.x : r.x, by ? by.y : r.y, r.by, 0.5);
@@ -103,7 +104,7 @@ export function placesNear(sim, a, x, y, n) {
   const T = sim.T, pool = [], dir = hypot(a.fvx, a.fvy) > 30 ? atan2(a.fvy, a.fvx) : null;
   const add = (px, py, hide, face, bonus) => { let s = hypot(px - x, py - y) + sim.rand() * 110 - bonus; if (dir !== null) s += (1 - cos(atan2(py - y, px - x) - dir)) * 45 * Math.min(1, T.guess); for (const c of sim.claims) if (c.by !== a.id && hypot(c.x - px, c.y - py) < 50) s += 260; pool.push({ x: px, y: py, hide, face, s }); };
   if (a.hideId >= 0) { const h = sim.hides[a.hideId]; pool.push({ x: h.sx, y: h.sy, hide: h.id, face: h.face, s: -9999 }); }
-  for (const h of sim.hides) if (h.id !== a.hideId && h.actor < 0 && h.blown <= sim.tick && hypot(h.sx - x, h.sy - y) < 330) add(h.sx, h.sy, h.id, h.face, 90 * T.checkHide + 60 * a.wise);
+  for (const h of sim.hides) if (h.id !== a.hideId && h.blown <= sim.tick && hypot(h.sx - x, h.sy - y) < 330) add(h.sx, h.sy, h.id, h.face, 90 * T.checkHide + 60 * a.wise);
   for (let i = 0; i < 4 + Math.round(T.d); i++) { const p = openNear(sim, x, y, 30, 170 + 18 * T.d); add(p.x, p.y, -1, 0, 0); }
   pool.sort((p, q) => p.s - q.s); const pick = pool.slice(0, n), out = []; let cx = a.x, cy = a.y;
   while (pick.length) { let b = 0, bd = Infinity; for (let i = 0; i < pick.length; i++) { const d = pick[i].s < -9000 ? -1 : hypot(pick[i].x - cx, pick[i].y - cy); if (d < bd) { bd = d; b = i; } } const q = pick.splice(b, 1)[0]; out.push({ x: q.x, y: q.y, hide: q.hide, face: q.face }); cx = q.x; cy = q.y; }
@@ -128,9 +129,9 @@ export function corner(sim, a) { const p = sim.player; let best = { x: a.x, y: a
 // "Frank, check in." Silence travels fast.
 function rollCall(sim) {
   if (sim.roll) { const r = sim.roll, b = sim.actors[r.who], c = sim.actors[r.by]; if (sim.tick < r.until) return; sim.roll = null; if (!c || c.down) return;
-    if (b.down || b.mute || jammed(sim, b.x, b.y)) { sim.say(c, 'roll_silent', { name: b.name }, true); const f = openNear(sim, b.x, b.y, 0, 110); sim.stats.missed++; c.fx = f.x; c.fy = f.y; sim.report({ kind: 'odd', x: f.x, y: f.y, vx: 0, vy: 0, sure: 0.5, by: c.id }); } else { sim.say(b, 'roll_ok'); sim.emit('radio', b.x, b.y, b.id, 0.2); } return; }
+    if (b.down || b.mute || jammed(sim, b.x, b.y)) { sim.say(c, 'roll_silent', { name: b.name }, true); const f = openNear(sim, b.down ? b.dueX : b.x, b.down ? b.dueY : b.y, 0, 110); sim.stats.missed++; c.fx = f.x; c.fy = f.y; sim.report({ kind: 'odd', x: f.x, y: f.y, vx: 0, vy: 0, sure: 0.5, by: c.id }); } else { sim.say(b, 'roll_ok'); sim.emit('radio', b.x, b.y, b.id, 0.2); } return; }
   if (!sim.rollAt || sim.tick < sim.rollAt || sim.alarm.phase > 1) return; sim.rollAt = sim.tick + secs(sim.T.rollCall);
-  const c = sim.actors.find((a) => a.kind === 'captain' && !a.down && !a.gone && a.mode === 'routine'), team = sim.actors.filter((a) => (a.kind === 'guard' || a.kind === 'sentry') && !a.gone && (a.down || a.mode === 'routine' || a.mode === 'chat')); if (!c || !team.length || jammed(sim, c.x, c.y)) return;
+  const c = sim.actors.find((a) => a.kind === 'captain' && !a.down && !a.gone && a.mode === 'routine'), team = sim.actors.filter((a) => (a.kind === 'guard' || a.kind === 'sentry') && (!a.gone || a.fell) && (a.down || a.mode === 'routine' || a.mode === 'chat')); if (!c || !team.length || jammed(sim, c.x, c.y)) return;
   const b = team[(sim.stats.rolls++) % team.length]; sim.say(c, 'roll_call', { name: b.name }, true); sim.emit('radio', c.x, c.y, c.id, 0.3); sim.roll = { who: b.id, by: c.id, until: sim.tick + 110 };
 }
 function launch(sim) {

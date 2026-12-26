@@ -19,7 +19,8 @@ test('the built page starts, plays, pauses and shares', () => {
   b.win.fire('keydown', { code: 'KeyD' }); b.win.fire('blur'); b.run(0.05); assert.equal(b.g.ghostline.screen, 'pause'); assert.equal(b.g.ghostline.input.held.size, 0);
   b.control('Keep going').fire('click'); b.run(0.1); assert.equal(b.g.ghostline.screen, 'play');
   assert.equal(b.win.fire('keydown', { code: 'KeyR', ctrlKey: true }).stopped, false, 'the browser keeps its own shortcuts');
-  const w = browser({ search: '?b=2.0-ABC&watch=1', w: 390, h: 844, dpr: 3 }); script.runInContext(w.g); w.run(0.5); w.settle(); assert.ok(w.g.ghostline.watching); w.g.ghostline.finish(); w.run(0.1); w.control('Share').fire('click'); assert.equal(w.live.copied, 'https://x.test/?b=2.0-000ABC&watch=1');
+  const w = browser({ search: '?b=2.0-ABC&watch=1', w: 390, h: 844, dpr: 3 }); script.runInContext(w.g); w.run(0.5); w.settle(); assert.ok(w.g.ghostline.watching); w.g.ghostline.finish(); w.run(0.1); w.control('Share').fire('click'); assert.equal(w.live.copied, undefined, 'a press left over from the night does nothing');
+  w.run(0.6); w.control('Share').fire('click'); assert.equal(w.live.copied, 'https://x.test/?b=2.0-000ABC&watch=1');
   const old = browser({ search: '?seed=9&mode=x' }); script.runInContext(old.g); assert.deepEqual(old.moved, ['classic.html?seed=9&mode=x']);
 });
 
@@ -41,6 +42,22 @@ test('the built page never sends a canvas a number that is not one', () => {
   const b = browser({ search: '?b=3.0-ABC&watch=1' }); script.runInContext(b.g); b.run(0.5); b.settle(); b.run(12); assert.ok(b.g.ghostline.ready); assert.deepEqual(b.bad, []);
 });
 
+test('a vent on the built page: the second file draws the way through, and without it the trip still ends', () => {
+  for (const here of [true, false]) {
+    const b = browser({ search: '?b=3.0-ABC' }); if (!here) b.doc.head.append = () => {}; script.runInContext(b.g); b.run(0.2); b.settle(); b.control('Play')?.fire('click'); b.run(0.2); b.settle(); const app = b.g.ghostline, sim = app.run.sim, p = sim.player, r = app.renderer, v = sim.vents[0]; assert.ok(v, 'this building has a vent');
+    for (const a of sim.actors) a.gone = true; sim.cameras.length = 0; p.x = v.outX; p.y = v.outY; b.win.fire('keydown', { code: 'KeyE' }); for (let i = 0; i < 40 && !p.duct; i++) b.run(1 / 60); b.win.fire('keyup', { code: 'KeyE' }); assert.ok(p.duct, 'in they go');
+    const seen = new Set(); let n = 0; while ((p.duct || r.duct) && n++ < 400) { b.run(1 / 60); if (r.duct) seen.add(r.duct.body?.pose || 'crawl'); } assert.deepEqual([...seen], here ? ['dive', 'crawl', 'climb'] : []); assert.equal(p.duct, null); assert.deepEqual(b.bad, []); assert.equal(app.screen, 'play');
+  }
+});
+
+test('the way out on the built page: the second file shows the getaway, and without it the night still ends', () => {
+  for (const here of [true, false]) {
+    const b = browser({ search: '?b=3.0-ABC' }); if (!here) b.doc.head.append = () => {}; script.runInContext(b.g); b.run(0.2); b.settle(); b.control('Play')?.fire('click'); b.run(0.2); b.settle(); const app = b.g.ghostline, sim = app.run.sim, p = sim.player, r = app.renderer, q = sim.exits[0]; assert.equal(Boolean(r.gate), here);
+    for (const a of sim.actors) a.gone = true; sim.cameras.length = 0; sim.goal.keys = sim.goal.need; sim.goal.vault = sim.goal.exit = q.open = true; p.x = q.x; p.y = q.y; b.run(1 / 60); assert.equal(sim.outcome, 'escaped');
+    const seen = new Set(); let n = 0; while (app.screen === 'play' && n++ < 600) { b.run(1 / 60); if (r.gate?.s) seen.add(r.gate.out ? 'gone' : 'keys'); } assert.deepEqual([...seen], here ? ['keys', 'gone'] : []); assert.equal(app.screen, 'results'); if (here) assert.ok(n > 120, 'it was cut short'); b.run(0.5); assert.deepEqual(b.bad, []);
+  }
+});
+
 // With a real canvas for Node (GHOSTLINE_CANVAS, as for tools/film.mjs) look at the pixels.
 let make = null; try { make = createRequire(`${process.env.GHOSTLINE_CANVAS || join(process.cwd(), 'node_modules')}/`)('@napi-rs/canvas').createCanvas; } catch { /* not on this machine */ }
 test('the runner and the guards are drawn on the built page', { skip: make ? false : 'no canvas for Node here' }, () => {
@@ -60,7 +77,7 @@ test('on the built page a guard who sees you comes, swings and hits, and darts c
   const app = b.g.ghostline, sim = app.run.sim, p = sim.player, w = sim.world, r = app.renderer, seen = [], times = {}, react = app.react.bind(app); app.react = (events) => { for (const e of events) { seen.push(e.type); times[e.type] ??= sim.time; } react(events); };
   // Stand the runner in the open where a calm guard is already looking, `far` units ahead.
   const face = (far) => { for (const a of sim.actors) if (a.kind === 'guard' && !a.down && !a.gone && a.mode !== 'chat') for (const off of [0, 0.25, -0.25]) { const t = a.facing + off, x = a.x + Math.cos(t) * far, y = a.y + Math.sin(t) * far, c = w.cellOf(x, y); if (c >= 0 && sim.nav[c] && w.clear(a.x, a.y, x, y, sim.shut) && w.strideClear(sim.nav, a.x, a.y, x, y)) { p.x = x; p.y = y; return a; } } return null; };
-  let who = null; for (let i = 0; i < 400 && !who; i++) { b.run(0.1); who = face(130); } assert.ok(who, 'no guard with room in front'); seen.length = 0; const t0 = sim.time, hearts = p.health; while (!seen.includes('hit') && sim.time - t0 < 9) b.run(0.1);
+  let who = null; for (let i = 0; i < 400 && !who; i++) { b.run(0.1); who = face(130); } assert.ok(who, 'no guard with room in front'); seen.length = 0; const t0 = sim.time, hearts = p.health; for (let i = 0; !seen.includes('hit') && sim.time - t0 < 9; i++) { b.run(0.1); if (i < 40 && i % 10 === 9 && !seen.includes('spot') && who.awareness === 0) who = face(130) || who; } // somebody whose round turned a corner just then never looked: step in front again
   for (const e of ['spot', 'windup', 'strike', 'hit']) assert.ok(seen.includes(e), `no ${e} in nine seconds of standing in front of a guard`); assert.ok(p.health < hearts); assert.ok(times.spot <= times.windup && times.windup < times.strike);
   // And from further off, with a stun gun: the dart itself must be on the picture.
   let shot = null; for (let i = 0; i < 60 && !shot && !sim.done; i++) { p.health = 3; p.safe = p.slow = 0; const a = face(170); if (a) { a.armed = true; a.shotAt = 0; } for (let k = 0; k < 80 && !shot && !sim.done; k++) { b.run(1 / 60); shot = sim.shots.find((s) => s.t > 3) || null; } }
@@ -75,5 +92,5 @@ test('when the agent cannot be fetched, the run is yours instead of stuck', asyn
 
 test('the title and the first night open before the agents arrive, and the watched agent is the best one', () => {
   const b = browser(), loaded = []; const own = b.doc.head.append; b.doc.head.append = (n) => { loaded.push(() => own.call(b.doc.head, n)); }; script.runInContext(b.g); b.settle(); b.run(1);
-  const app = b.g.ghostline; assert.equal(app.screen, 'title'); assert.equal(app.ready, true); assert.equal(loaded.length, 1); loaded[0](); b.run(2); assert.equal(app.attract.driver.id, 'skilled'); assert.ok(app.attract.sim.tick > 60); const best = app.makeAgent(); assert.equal(best.label, 'Prodigy'); assert.equal(best.sort, 'Trained agent'); assert.equal(best.ready, false); assert.equal(loaded.length, 2); loaded[1](); assert.ok(best.ready); assert.deepEqual(b.bad, []);
+  const app = b.g.ghostline; assert.equal(app.screen, 'title'); assert.equal(app.ready, true); assert.equal(loaded.length, 1); loaded[0](); b.run(2); assert.equal(app.attract.driver.id, 'skilled'); assert.ok(app.attract.sim.tick > 60); const best = app.makeAgent(); assert.equal(best.label, 'Scout'); assert.equal(best.sort, 'Trained agent'); assert.equal(best.ready, false); assert.equal(loaded.length, 2); loaded[1](); assert.ok(best.ready); assert.deepEqual(b.bad, []);
 });

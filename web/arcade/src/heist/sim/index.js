@@ -12,9 +12,11 @@ import { makeAlarm, makeCameras, makeDoors, makeLights, nightLights, secs, stepA
 import { carry } from './senses.js';
 import { mingle, move } from './body.js';
 import { fillBuilding } from './people.js';
-import { THINK, enter, hear, notice, reflex, tell, think } from './mind.js';
+import { THINK, collide, enter, hear, hold, land, notice, reel, reflex, tell, think } from './mind.js';
 import * as team from './team.js';
 import * as things from './things.js';
+import * as bodies from './bodies.js';
+import { holder, reckon, tip } from './haul.js';
 import { hurt, makeRunner, mend, stepRunner } from './runner.js';
 import { Exact } from '../level/exact.js';
 
@@ -31,7 +33,7 @@ export class HeistSim {
     this.scale = Math.min(1.9, Math.max(0.7, Math.sqrt(this.world.area / AREA)));
     this.tick = 0; this.time = 0; this.score = 0; this.done = false; this.outcome = null; this.events = []; this.pool = []; this.top = 0;
     this.nav = Uint8Array.from(this.world.open); this.navKey = 0;
-    this.stats = { spotted: 0, screams: 0, notices: 0, reports: 0, told: 0, escapes: 0, dodges: 0, bursts: 0, hits: 0, hides: 0, vents: 0, takedowns: 0, dashes: 0, tools: 0, nearMisses: 0, cameraLocks: 0, blows: 0, slips: 0, zaps: 0, lifts: 0, mends: 0, rolls: 0, missed: 0, seenTicks: 0, huntTicks: 0 };
+    this.stats = { spotted: 0, screams: 0, notices: 0, reports: 0, told: 0, escapes: 0, dodges: 0, bursts: 0, hits: 0, hides: 0, vents: 0, takedowns: 0, dashes: 0, tools: 0, nearMisses: 0, cameraLocks: 0, blows: 0, slips: 0, zaps: 0, lifts: 0, mends: 0, rolls: 0, missed: 0, seenTicks: 0, huntTicks: 0, crashes: 0, strikes: 0, parries: 0, blocks: 0, floored: 0, shots: 0, trips: 0, rude: 0, tucked: 0, sought: 0, dunks: 0, hauls: 0, breaks: 0, slams: 0, disarms: 0 };
     this.tallies = {}; this.seenAt = -99999; this.joltAt = 0; this.racket = 0; this.racketAt = 0; this.nearAt = 0; this.hotAt = -99999; this.intel = 0; this.launched = false; this.lineAt = {};
     this.objectives = level.objectives.map((o) => ({ ...o, taken: false, progress: 0, shake: 0, called: 0 })); this.vault = this.objectives.find((o) => o.kind === 'vault') || null;
     this.exits = level.exits.map((e) => ({ ...e, open: false })); this.goal = { keys: 0, need: this.objectives.filter((o) => o.kind === 'key').length, vault: false, exit: false, left: this.T.shift, hold: 0 };
@@ -48,12 +50,12 @@ export class HeistSim {
     if (this.tick % THINK === 0) p.crowd = this.crowdAt(p.x, p.y);
     let top = 0, seen = 0, hunted = false;
     for (let i = 0; i < this.actors.length; i++) {
-      const a = this.actors[i]; if (a.gone) continue;
-      if ((this.tick + a.id) % THINK === 0) { if (a.down && this.tick >= a.upAt && !a.dragged) { if (a.kind === 'drone') a.down = false; else things.wakeUp(this, a); } else think(this, a); }
-      if (!a.down) { move(this, a); reflex(this, a); if (!p.hidden && !p.ghost && a.kind !== 'drone') this.apart(a, p); } tell(this, a);
+      const a = this.actors[i]; if (a.gone) { if (a.fell && this.tick >= a.upAt) bodies.wakeUp(this, a); continue; }
+      if ((this.tick + a.id) % THINK === 0) { if (a.down && this.tick >= a.upAt && !a.dragged) { if (a.kind === 'drone') a.down = false; else bodies.wakeUp(this, a); } else think(this, a); }
+      if (!a.down) { reflex(this, a); move(this, a); land(this, a); if (!p.hidden && !p.ghost && a.kind !== 'drone') this.apart(a, p); } tell(this, a);
       if (a.sayT > 0 && --a.sayT === 0) a.say = null;
       const pose = a.hardT > this.tick ? a.hard : a.held < 9 && a.vx * a.vx + a.vy * a.vy > 150 ? (a.pace > 90 ? 'run' : 'walk') : a.still; if (pose !== a.pose) { a.pose = pose; a.poseT = 0; } else a.poseT++;
-      if (a.awareness > top) top = a.awareness; if (a.sees) seen++; if (a.mode === 'pursue' || a.mode === 'strike' || a.mode === 'chase') hunted = true;
+      if (a.awareness > top) top = a.awareness; if (a.sees) seen++; if (a.mode === 'pursue' || a.mode === 'strike' || a.mode === 'chase' || a.mode === 'reel' || a.mode === 'arm' || a.mode === 'haul' || a.mode === 'sidestep') hunted = true;
       if (a.sees || a.mode === 'challenge') this.hotAt = this.tick;
     }
     mingle(this); for (const c of this.cameras) { if (c.awareness > top) top = c.awareness; if (c.sees) seen++; }
@@ -69,16 +71,20 @@ export class HeistSim {
   end(outcome) {
     this.done = true; this.outcome = outcome; const p = this.player, s = this.stats;
     if (outcome === 'caught') { p.pose = 'caught'; p.poseT = 0; this.emit('caught', p.x, p.y, -1, 1); }
-    if (outcome === 'escaped') { p.pose = 'cheer'; p.poseT = 0; this.tally('time', Math.round(this.goal.left)); if (!s.spotted && !s.screams && !s.cameraLocks) this.tally('ghost', 750); else if (!s.reports) this.tally('quiet', 300); if (!s.takedowns) this.tally('gentle', 200); if (p.health === 3) this.tally('untouched', 200); this.tally('level', Math.round(100 * (this.difficulty - 1))); }
+    if (outcome === 'escaped') { p.pose = 'cheer'; p.poseT = 0; this.tally('time', Math.round(this.goal.left)); if (!s.spotted && !s.screams && !s.cameraLocks) this.tally('ghost', 750); else if (!s.reports) this.tally('quiet', 300); if (!s.takedowns && !s.floored && !s.rude) this.tally('gentle', 200); if (p.health === 3) this.tally('untouched', 200); this.tally('level', Math.round(100 * (this.difficulty - 1))); }
   }
   tally(name, points) { this.tallies[name] = (this.tallies[name] || 0) + points; this.score += points; }
+  // What a blow does to somebody, for the hands in arms.js, which the minds lean on themselves.
+  enter(a, mode, thought) { enter(this, a, mode, thought); }
+  hold(a, pose, ticks) { hold(this, a, pose, ticks); }
+  reel(a, ux, uy, push, ticks, floored) { return reel(this, a, ux, uy, push, ticks, floored); }
   // Said once a thing has missed, never while it still might not. A dart speaks for whoever fired it.
   nearMiss(a, kind) { if (this.tick < this.nearAt || (kind === 'dodge' && this.player.safe > 0)) return; this.close(a.x, a.y, a.by ?? a.id, 0.3, kind); }
   close(x, y, id, loud, kind) { this.nearAt = this.tick + 150; this.stats.nearMisses++; this.emit('near_miss', x, y, id, loud, kind); if ((this.tallies.style || 0) < 500) this.tally('style', kind === 'locker' || kind === 'behind' ? 25 : 50); }
 
   // Nobody stands inside anybody else: they give way first, and you do if they cannot.
   apart(a, p) {
-    const near = a.size + 11, dx = a.x - p.x, dy = a.y - p.y; if (dx > near || dx < -near || dy > near || dy < -near) return; const d = hypot(dx, dy); if (d >= near) return; const w = this.world, c = d > 0.01 ? dx / d : cos(p.facing), s = d > 0.01 ? dy / d : sin(p.facing), k = Math.min(3.2, near - d);
+    const near = a.size + 11, dx = a.x - p.x, dy = a.y - p.y; if (dx > near || dx < -near || dy > near || dy < -near) return; const d = hypot(dx, dy); if (d >= near) return; const w = this.world, c = d > 0.01 ? dx / d : cos(p.facing), s = d > 0.01 ? dy / d : sin(p.facing), k = Math.min(2.4, near - d), on = a.vx * c + a.vy * s; if (on < 0 && a.step !== 1) { a.vx -= c * on * 0.5; a.vy -= s * on * 0.5; }
     w.resolve(a.x + c * k, a.y + s * k, a.size, this.shut, this.pane); const got = (w.px - a.x) * c + (w.py - a.y) * s; a.x = w.px; a.y = w.py; if (got < k * 0.5) { w.resolve(p.x - c * k * 0.5, p.y - s * k * 0.5, 9, this.shut, this.pane); p.x = w.px; p.y = w.py; }
   }
 
@@ -127,6 +133,10 @@ export class HeistSim {
   onStandDown() { if (this.alarm.phase === 0) this.launched = false; }
   sendBackup() { team.backup(this); }
   hurtBy(a) { return hurt(this, a); }
+  reckon(a) { reckon(this, a); }
+  tip(id, by, reach) { tip(this, id, by, reach); }
+  held() { return holder(this); }
+  collide(a, b, ux, uy) { collide(this, a, b, ux, uy); }
 
   // A moment can be kept and gone back to: everything but the building itself.
   snapshot() { const s = {}; for (const k of Object.keys(this)) if (k !== 'level' && k !== 'world' && k !== 'T' && k !== 'pool') s[k] = this[k]; return structuredClone(s); }
@@ -135,5 +145,6 @@ export class HeistSim {
 // The rest of the building's habits live in their own files; these are the
 // doors between them.
 for (const k of ['report', 'order', 'nextDuty', 'claim', 'placesNear', 'choke', 'corner', 'somewhere', 'likelyRoom', 'belief']) HeistSim.prototype[k] = function (...a) { return team[k](this, ...a); };
-for (const k of ['addEvidence', 'clearEvidence', 'moveEvidence', 'removeThing', 'scentNear', 'take', 'lift', 'knockOut', 'stash', 'found', 'shoved', 'sawHide', 'hideNear', 'spoil', 'pulse']) HeistSim.prototype[k] = function (...a) { return things[k](this, ...a); };
+for (const k of ['addEvidence', 'clearEvidence', 'moveEvidence', 'removeThing', 'scentNear', 'take', 'lift', 'knockOut', 'found', 'shoved', 'sawHide', 'hideNear', 'spoil', 'pulse']) HeistSim.prototype[k] = function (...a) { return things[k](this, ...a); };
 HeistSim.prototype.pickUp = function (e) { things.removeThing(this, e.ref); };
+for (const k of ['stash', 'drop', 'sit', 'pullOut', 'missing', 'seek', 'unfound', 'topple', 'unseat', 'tuck']) HeistSim.prototype[k] = function (...args) { return bodies[k](this, ...args); };

@@ -26,6 +26,6 @@ export function readMission(text) {
   return seed === null ? null : { seed, difficulty: m ? snapDifficulty(Number(m[1])) : null };
 }
 function safeDecode(s) { try { return decodeURIComponent(s); } catch { return s; } }
-export function missionLink(base, mission, watch = false) {
-  return `${base}?b=${missionCode(mission)}${watch ? '&watch=1' : ''}`;
-}
+// watch: the agent who plays by name, true for the one that Watch opens with, or nothing for a person.
+export const missionQuery = (mission, watch = false) => `?b=${missionCode(mission)}${watch ? `&watch=${watch === true ? 1 : watch}` : ''}`;
+export const missionLink = (base, ...night) => base + missionQuery(...night);

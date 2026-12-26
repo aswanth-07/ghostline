@@ -1,17 +1,21 @@
 // The one place that knows how the sim spells its live state. Everything else
 // in heist/rl reads the game through these few functions, so a renamed field in
 // heist/sim is a one-line change here and nowhere else.
+import { ACTOR_RADIUS } from '../contract.js';
+import { canRoll } from '../sim/runner.js';
+import { ARMS, canStrike } from '../sim/arms.js';
+import { veiled } from '../sim/building.js';
 export const TOOLS = Object.freeze(['coin', 'ringer', 'pulse']);
+export const CAPSULES = Object.freeze(['smoke', 'glue']); // the released agent (observe.js) knows neither these nor the weapons below
 export const KINDS = Object.freeze(['guard', 'sentry', 'hound', 'drone', 'staff']);
 const KIND_OF = { guard: 0, captain: 0, sentry: 1, hound: 2, drone: 3, worker: 4, cleaner: 4 };
 export const MOOD_GROUPS = Object.freeze(['calm', 'suspicious', 'hunting', 'out']);
 const MOOD_OF = { calm: 0, tired: 0, curious: 1, wary: 1, scared: 1, alarmed: 2, hunting: 2 };
 // What the interact button would do now, as the game's own prompt shows it.
 export const PROMPTS = Object.freeze(['take', 'vault', 'hide', 'leave hiding', 'door', 'pick lock', 'switch', 'console', 'vent', 'takedown', 'body', 'pocket']);
-const PROMPT_OF = { key: 0, loot: 0, vault: 1, hide: 2, unhide: 3, door: 4, pick: 5, switch: 6, console: 7, vent: 8, takedown: 9, drag: 10, drop: 10, stash: 10 };
+const PROMPT_OF = { key: 0, loot: 0, vault: 1, hide: 2, unhide: 3, door: 4, pick: 5, switch: 6, console: 7, vent: 8, takedown: 9, drag: 10, drop: 10, stash: 10, chute: 10, seat: 10, arm: 11 };
 export const ACCESS = Object.freeze(['public', 'staff', 'secure']);
 export const PLAYER = -1; // the runner's id on events
-const DASH_COST = 0.34;
 
 export const kindOf = (a) => KIND_OF[a.kind] ?? 0;
 export const moodOf = (a) => (a.down ? 3 : (MOOD_OF[a.mood] ?? 0));
@@ -44,6 +48,17 @@ export const patches = (sim) => sim.player.tools.patch ?? 0;
 export const timeLeft = (sim) => sim.goal.left;
 export const holdProgress = (sim) => sim.player.hold || 0;
 export const buttonHeld = (sim) => sim.player.usedUse; // quick things need the button let go first
+export const isQuick = (sim) => { const q = sim.player.prompt; return !!q && !(q.need > 0); };
+export const reeling = (sim) => sim.player.stagger > 0;
+// Would a step that way move me at all? Furniture and walls I am up against can
+// hold me in a corner. A door may give way, and near the end of a wall the legs
+// find the way round it by themselves (sim/runner.js, shift).
+const ROUND = [7, -7, 13, -13, 19, -19];
+export function wayGoes(sim, ux, uy) {
+  const p = sim.player, w = sim.world, meets = (x, y, r) => w.resolve(x, y, r, sim.shut, sim.pane); if (p.duct || p.hide >= 0 || p.dash > 0 || !meets(p.x + ux * 2.5, p.y + uy * 2.5, ACTOR_RADIUS)) return true;
+  if (w.touchDoor >= 0 || Math.abs(w.px - p.x) + Math.abs(w.py - p.y) > 0.25) return true;
+  return ROUND.some((o) => !meets(p.x - uy * o, p.y + ux * o, ACTOR_RADIUS - 1) && !meets(p.x - uy * o + ux * 9, p.y + ux * o + uy * 9, ACTOR_RADIUS - 1));
+}
 export const promptOf = (sim) => { const q = sim.player.prompt; return !q ? -1 : q.kind === 'loot' && q.id >= 1000 ? PROMPTS.length - 1 : (PROMPT_OF[q.kind] ?? -1); }; // 1000 and up is a hand in someone's pocket
 // Seconds of holding still to go, at the pace of the hands right now. The vault keeps
 // what is already done, and sneaking hands take longer there and make far less noise.
@@ -57,7 +72,7 @@ export const inDuct = (sim) => !!sim.player.duct;
 // In a hiding place the runner looks out through the slats, from where they stepped in.
 export const eyeX = (sim) => (sim.player.hide >= 0 ? sim.player.outX : sim.player.x);
 export const eyeY = (sim) => (sim.player.hide >= 0 ? sim.player.outY : sim.player.y);
-export const canDash = (sim) => { const p = sim.player; return p.hide >= 0 ? p.hidden : p.dash === 0 && p.recover === 0 && p.stagger === 0 && p.energy >= DASH_COST && p.carrying === null; };
+export const canDash = (sim) => { const p = sim.player; return p.hide >= 0 ? p.hidden : canRoll(p) && p.carrying === null; };
 export const canThrow = (sim) => { const p = sim.player; return p.hide < 0 && p.stagger === 0 && p.dash === 0; };
 // Seconds a hiding place stays no use, after they found the runner in it or just looked inside.
 export const spoilt = (sim, id) => Math.max(0, (sim.hides[id].blown || 0) - sim.tick) / 60;
@@ -83,3 +98,22 @@ export function gadgets(sim, f) {
   for (const v of sim.vents) f(2, v.x, v.y, 1);
   for (const a of sim.actors) if (a.down && !isAway(a)) f(3, a.x, a.y, a.dragged ? 0 : 1);
 }
+// ------------------------------------------------------ weapons, smoke and glue
+export const WEAPONS = Object.freeze(['baton', 'stun']);
+export const weaponOf = (sim) => (sim.player.weapon && sim.player.ammo > 0 ? WEAPONS.indexOf(sim.player.weapon) : -1);
+export const blowsLeft = (sim) => (sim.player.weapon ? sim.player.ammo : 0);
+export const striking = (sim) => { const p = sim.player; return p.blow ? Math.min(1, p.blowT / ARMS[p.blow].n) : 0; }; // how far my own blow is, 0 when the hands are free
+export const canHit = (sim) => canStrike(sim.player);
+export const canSlam = (sim) => canStrike(sim.player) && sim.hides.some((h) => h.blown <= sim.tick && h.actor < 0 && (h.sx - sim.player.x) ** 2 + (h.sy - sim.player.y) ** 2 < 1296); // a locker at arm's length: the same button bangs it shut
+// Somebody has the handle of the locker the runner is in, and it has not given yet: pushing now only makes them brace.
+export const heldIn = (sim) => sim.player.hide >= 0 && sim.player.grabBy >= 0 && !(sim.player.burst > 0);
+export const hitReach = (sim) => (weaponOf(sim) === 1 ? ARMS.stun.reach : 110); // further off than this nobody comes into it
+export const mired = (sim) => 1 - sim.player.mire;
+export const offBalance = (sim, a) => a.open > sim.tick;
+export const floored = (sim, a) => a.floor > sim.tick;
+export const guarding = (a) => a.pose === 'brace' || a.pose === 'block';
+export const bare = (a) => a.bare;
+export const weaponsDown = (sim, f) => { for (const t of sim.things) { const i = WEAPONS.indexOf(t.kind); if (i >= 0 && t.state === 'down') f(i, t.x, t.y, t.ammo); } };
+export const clouds = (sim) => sim.clouds;
+export const puddles = (sim) => sim.puddles;
+export const smoky = (sim, x, y, u, v) => sim.clouds.length > 0 && veiled(sim, x, y, u, v);

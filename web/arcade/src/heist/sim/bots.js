@@ -7,22 +7,24 @@ import { PACE } from './tuning.js';
 import { SECURITY } from './senses.js';
 import { POCKET } from './runner.js';
 import { Exact } from '../level/exact.js';
+import { ARMS } from './arms.js';
 
 const { cos, hypot, sin } = Exact;
 
 // look: ticks between glances at the room. react: ticks before a surprise lands.
 // care: how far out of the way they go to stay unseen. patience: seconds spent
 // waiting for someone to move on. poise: how well they keep a dash back for the
-// moment a blow lands. dodge: chance to try to sidestep a blow.
+// moment a blow lands. dodge: chance to try to sidestep a blow. tidy: chance to
+// put a sleeper out of sight rather than leave them lying.
 export const SKILLS = Object.freeze({
-  rusher: { look: 20, react: 16, poise: 0, care: 0, patience: 0, sneak: 0, dodge: 0.35, hide: 0, tools: 0.1, takedown: 0, leave: 9, low: 0, ahead: 0, ears: 0, rush: true },
+  rusher: { look: 20, react: 16, poise: 0, care: 0, patience: 0, sneak: 0, dodge: 0.35, hide: 0, fight: 0.1, tools: 0.1, takedown: 0, tidy: 0, leave: 9, low: 0, ahead: 0, ears: 0, rush: true },
   // Straight there, at a walk, as if nobody else was in the building.
-  walker: { look: 26, react: 60, poise: 0, care: 0, patience: 0, sneak: 0, dodge: 0, hide: 0, tools: 0, takedown: 0, leave: 9, low: 0, ahead: 0, ears: 0, rush: true, calm: true },
+  walker: { look: 26, react: 60, poise: 0, care: 0, patience: 0, sneak: 0, dodge: 0, hide: 0, fight: 0, tools: 0, takedown: 0, tidy: 0, leave: 9, low: 0, ahead: 0, ears: 0, rush: true, calm: true },
   // Someone handed the pad: walks the straight way, runs when shouted at, hides now and then.
-  person: { look: 26, react: 19, poise: 0, care: 0.5, patience: 0, sneak: 0, dodge: 0.4, hide: 0.25, tools: 0.15, takedown: 0.1, leave: 0.85, low: 2, ahead: 6, ears: 0, runs: true },
-  novice: { look: 34, react: 27, poise: 0, care: 1.2, patience: 1.2, sneak: 55, dodge: 0.25, hide: 0.35, tools: 0.12, takedown: 0, leave: 0.9, low: 5, ahead: 9, ears: 0 },
-  average: { look: 20, react: 17, poise: 0.4, care: 4, patience: 5, sneak: 100, dodge: 0.55, hide: 0.7, tools: 0.45, takedown: 0.15, leave: 0.5, low: 6, ahead: 13, ears: 90 },
-  expert: { look: 9, react: 10, poise: 0.85, care: 9, patience: 8, sneak: 130, dodge: 0.88, hide: 0.95, tools: 0.9, takedown: 0.5, leave: 0.25, low: 5, ahead: 20, ears: 190 },
+  person: { look: 26, react: 19, poise: 0, care: 0.5, patience: 0, sneak: 0, dodge: 0.4, hide: 0.25, fight: 0.4, tools: 0.15, takedown: 0.1, tidy: 0.35, leave: 0.85, low: 2, ahead: 6, ears: 0, runs: true },
+  novice: { look: 34, react: 27, poise: 0, care: 1.2, patience: 1.2, sneak: 55, dodge: 0.25, hide: 0.35, fight: 0.2, tools: 0.12, takedown: 0, tidy: 0.2, leave: 0.9, low: 5, ahead: 9, ears: 0 },
+  average: { look: 20, react: 17, poise: 0.4, care: 4, patience: 5, sneak: 100, dodge: 0.55, hide: 0.7, fight: 0.5, tools: 0.45, takedown: 0.15, tidy: 0.7, leave: 0.5, low: 6, ahead: 13, ears: 90 },
+  expert: { look: 9, react: 10, poise: 0.85, care: 9, patience: 8, sneak: 130, dodge: 0.88, hide: 0.95, fight: 0.88, tools: 0.9, takedown: 0.5, tidy: 1, leave: 0.25, low: 5, ahead: 20, ears: 190 },
 });
 export const blend = (a, b, t) => { const o = {}; for (const k of Object.keys(b)) o[k] = typeof b[k] === 'number' ? a[k] + (b[k] - a[k]) * t : b[k]; return o; };
 
@@ -30,7 +32,7 @@ const PATH = 400;
 export function makeBot(skill = 'average', seed = 1) {
   const S = typeof skill === 'string' ? SKILLS[skill] : skill;
   let R, open, sealed, sealAt, wide, blind, shade_, risk, g, from, mark, heapN, heapF, stamp = 0, M;
-  const input = { moveX: 0, moveY: 0, sneak: false, dash: false, interact: false, tool: null, aimX: 0, aimY: 0 };
+  const input = { moveX: 0, moveY: 0, sneak: false, dash: false, interact: false, tool: null, aimX: 0, aimY: 0, strike: false };
 
   function reset(sim) {
     R = rng((seed ^ 0x5eed ^ sim.seed) >>> 0); const n = sim.world.open.length;
@@ -38,7 +40,7 @@ export function makeBot(skill = 'average', seed = 1) {
     const w = sim.world; blind = new Uint8Array(n); shade_ = new Uint8Array(n); for (let c = 0; c < n; c++) blind[c] = w.floorCells[c] ? 0 : 1; // what a glance cannot pass
     for (const q of sim.level.props) if (q.tall) { const cs = cos(q.angle), sn = sin(q.angle), r = hypot(q.w, q.h) / 2; for (let y = Math.max(0, ((q.y - r) / 8) | 0); y <= Math.min(w.nh - 1, ((q.y + r) / 8) | 0); y++) for (let x = Math.max(0, ((q.x - r) / 8) | 0); x <= Math.min(w.nw - 1, ((q.x + r) / 8) | 0); x++) { const u = (x + 0.5) * 8 - q.x, v = (y + 0.5) * 8 - q.y; if (Math.abs(u * cs + v * sn) < q.w / 2 && Math.abs(v * cs - u * sn) < q.h / 2) blind[y * w.nw + x] = 1; } }
     risk = new Float32Array(n); g = new Float32Array(n); from = new Int32Array(n); mark = new Int32Array(n); heapN = new Int32Array(n * 4); heapF = new Float32Array(n * 4); stamp = 0;
-    M = { settle: false, at: sim.tick, plan: [], planAt: -999, gx: 0, gy: 0, mode: 'go', waited: 0, waitCool: 0, scare: -1, flee: null, fleeAt: -999, hideWait: 0, stuck: 0, lx: 0, ly: 0, slip: 0, sx: 0, sy: 0, dodge: null, known: [], quietAt: 0, use: false, toolAt: 0, inside: 0, burstAt: 0, goal: null, goalAt: -999, avoid: new Map(), haste: 0, warm: 0, warmer: 0 };
+    M = { settle: false, at: sim.tick, plan: [], planAt: -999, gx: 0, gy: 0, mode: 'go', waited: 0, waitCool: 0, scare: -1, flee: null, fleeAt: -999, hideWait: 0, stuck: 0, lx: 0, ly: 0, slip: 0, sx: 0, sy: 0, dodge: null, known: [], quietAt: 0, use: false, toolAt: 0, inside: 0, burstAt: 0, hit: null, handAt: 0, goal: null, goalAt: -999, avoid: new Map(), left: new Map(), load: null, haste: 0, warm: 0, warmer: 0 };
   }
 
   // The vault: `crack` 1 always quietly, -1 always fast, otherwise fast until it is about to shake, quietly while it settles or somebody is about.
@@ -49,7 +51,7 @@ export function makeBot(skill = 'average', seed = 1) {
     const p = sim.player; M.known.length = 0;
     for (const a of sim.actors) {
       if (a.down || a.gone) continue; const d = hypot(a.x - p.x, a.y - p.y); if (d > 520) continue;
-      M.known.push({ a, x: a.x, y: a.y, vx: a.vx, vy: a.vy, look: a.facing + a.glance, d, sec: SECURITY[a.kind], hot: a.mode === 'pursue' || a.mode === 'strike' || a.mode === 'chase' || a.mode === 'challenge' || (a.sees && a.awareness > 0.8 && (a.mode === 'call' || a.mode === 'hold')), sees: a.sees, aware: a.awareness, mode: a.mode, range: a.range, fov: a.fov, still: hypot(a.vx, a.vy) < 8 });
+      M.known.push({ a, x: a.x, y: a.y, vx: a.vx, vy: a.vy, look: a.facing + a.glance, d, sec: SECURITY[a.kind], hot: a.mode === 'pursue' || a.mode === 'haul' || a.mode === 'strike' || a.mode === 'chase' || a.mode === 'challenge' || (a.sees && a.awareness > 0.8 && (a.mode === 'call' || a.mode === 'hold')), sees: a.sees, aware: a.awareness, mode: a.mode, range: a.range, fov: a.fov, still: hypot(a.vx, a.vy) < 8 });
     }
     risk.fill(0); if (!S.care) return;
     const w = sim.world; shade_.set(blind); for (let i = 0; i < sim.doors.length; i++) if (sim.shut[i]) for (const c of w.doorCells[i]) shade_[c] = 1;
@@ -133,9 +135,28 @@ export function makeBot(skill = 'average', seed = 1) {
   }
   const freeHide = (sim, far) => { const p = sim.player; let b = null, bd = far; for (const h of sim.hides) { if (h.actor >= 0 || h.blown > sim.tick) continue; const d = hypot(h.sx - p.x, h.sy - p.y), near = S.care > 3 && sim.alarm.phase > 0 && sim.tick - sim.seenAt < 1200 && sim.lastReport ? Math.max(0, 260 - hypot(h.x - sim.lastReport.x, h.y - sim.lastReport.y)) : 0; if (near > 120 && S.care > 6) continue; if (d + near < bd) { bd = d + near; b = h; } } return b; }; // not the first locker they will open
 
+  // Hands. Only when they are off balance, looking elsewhere, or a dart has a clear line.
+  function fight(sim, live, hot, hd) {
+    const p = sim.player, on = (a) => { input.strike = true; input.aimX = a.x; input.aimY = a.y; return true; }; if (p.blow || p.stagger || p.dash > 5 || p.hide >= 0 || p.duct) return false;
+    if (p.prompt?.kind === 'takedown' && sim.actors[p.prompt.id].floor > sim.tick && hd > 26 && R() < S.fight * 0.12) { input.interact = true; return true; } // while they are down there
+    for (const k of live) {
+      const a = k.a; if (!k.sec || a.down || a.gone || a.kind === 'drone' || a.kind === 'hound' || a.floor > sim.tick) continue; const dx = a.x - p.x, dy = a.y - p.y, d = hypot(dx, dy);
+      if (p.weapon === 'stun') { if (k.hot && d > 40 && d < 200 && sim.tick > M.handAt && a.mode !== 'reel' && sim.world.clear(p.x, p.y, a.x, a.y, sim.shut)) { M.handAt = sim.tick + S.react + R.int(30); if (R() < S.fight) return on(a); } continue; }
+      if (a.open < sim.tick + 6 || d > 74 || p.energy < 0.2) continue;
+      if (!M.hit || M.hit.id !== a.id || sim.tick > M.hit.until) M.hit = { id: a.id, until: sim.tick + 60, go: sim.tick + S.react + R.int(5), will: R() < S.fight * 0.75 };
+      if (!M.hit.will || sim.tick < M.hit.go) continue; if (d < (p.weapon ? 46 : 38)) { M.hit.will = false; return on(a); } steer(dx, dy); return true;
+    }
+    if (hot && sim.tick > M.toolAt && hot.a.kind !== 'hound') {
+      let n = 0; for (const k of live) if (k.hot && k.sec && k.d < 220) n++; const pushed = n > 1 || p.energy < 0.4 || p.health < 2;
+      if (p.tools.smoke > 0 && hd < 130 && pushed && R() < S.fight * 0.06) { M.toolAt = sim.tick + 200; input.tool = 'smoke'; return true; }
+      if (p.tools.glue > 0 && hd > 40 && hd < 130 && hypot(p.vx, p.vy) > 60 && R() < S.fight * 0.04) { M.toolAt = sim.tick + 120; input.tool = 'glue'; return true; }
+    }
+    if (!p.weapon && !(hot && hd < 70)) for (const t of sim.things) if ((t.kind === 'baton' || t.kind === 'stun') && t.state === 'down' && hypot(t.x - p.x, t.y - p.y) < 34 + 60 * S.fight && sim.world.strideClear(open, p.x, p.y, t.x, t.y)) { steer(t.x - p.x, t.y - p.y); return true; }
+    return false;
+  }
   function act(sim) {
     if (!M || sim.tick < M.at) reset(sim); M.at = sim.tick; open = sim.goal.keys >= sim.goal.need ? wide : sim.nav;
-    const p = sim.player; input.moveX = input.moveY = 0; input.sneak = false; input.dash = false; input.interact = false; input.tool = null; input.aimX = input.aimY = 0;
+    const p = sim.player; input.moveX = input.moveY = 0; input.sneak = false; input.dash = false; input.interact = false; input.tool = null; input.aimX = input.aimY = 0; input.strike = false;
     if (sim.tick % S.look === 0) glance(sim); if (sim.tick % 12 === 0) { M.warm = M.warmer; M.warmer = p.heat; }
     // Behind the clock, anyone with sense starts to take chances.
     if (sim.tick % 60 === 0) { const G = sim.goal, whole = (sim.shift || sim.T.shift), left = G.exit ? 0.12 : (Math.max(0, G.need - G.keys) + 1.4) / (G.need + 1.4); M.haste = S.care > 2 ? Math.max(0, Math.min(1, (left * whole * 0.95 - G.left) / (whole * 0.35))) : 0; }
@@ -143,23 +164,27 @@ export function makeBot(skill = 'average', seed = 1) {
     if (p.duct) { M.planAt = -999; M.flee = null; return input; }
     // ---- in a locker
     if (p.hide >= 0) {
-      M.inside++; if (p.burst > 0) { M.burstAt = M.burstAt || sim.tick + S.react + R.int(8); if (sim.tick >= M.burstAt) input.interact = true; return input; } M.burstAt = 0;
+      M.inside++; if (p.burst > 0) { M.burstAt = M.burstAt || sim.tick + S.react + R.int(8); if (sim.tick >= M.burstAt) input.interact = true; return input; } M.burstAt = 0; if (p.grabBy >= 0) return input;
+      if (S.care > 0.4 && M.inside > 14 + S.react) { let far = 1e9; for (const a of sim.actors) if (a.mode === 'haul' && a.hideId === p.hide && !a.down) far = Math.min(far, hypot(a.x - p.x, a.y - p.y)); if (far > 95 && far < 1e9) { input.interact = sim.tick % 4 < 2; M.toHide = null; return input; } } // they saw: out again while there is room to run
       let near = 1e9; for (const k of M.known) if (k.sec) near = Math.min(near, hypot(k.a.x - p.x, k.a.y - p.y)); const calm = near > 150; M.quietAt = calm ? M.quietAt + 1 : 0;
       if ((M.quietAt > 40 + 50 * Math.min(1, S.patience / 6) && M.inside > 90 && (sim.alarm.phase < 2 || M.inside > 60 * S.low * calmly)) || M.inside > 60 * 40) { input.interact = sim.tick % 4 < 2; } M.mode = 'go'; M.planAt = -999; return input;
     }
     M.inside = 0; M.quietAt = 0;
-    if (p.carrying !== null) { input.interact = sim.tick % 4 < 2; return input; } // hands full by accident: put them down, or away if a locker is right here
     const live = M.known; let hot = null, hd = 1e9; for (const k of live) if (k.hot && k.sec) { const d = hypot(k.a.x - p.x, k.a.y - p.y); if (d < hd) { hd = d; hot = k; } }
+    if (p.carrying !== null) return tidy(sim, hot && hd < 260); M.load = null;
+    if (S.fight && fight(sim, live, hot, hd)) return input;
     // ---- a blow is coming
     for (const k of live) if (k.a.mode === 'strike' && k.a.step < 2 && hypot(k.a.x - p.x, k.a.y - p.y) < (k.a.form === 'aim' ? 230 : k.a.form === 'lunge' ? 140 : k.a.form === 'leap' ? 105 : 62)) {
-      if (!M.dodge || M.dodge.id !== k.a.id || (k.a.step === 0 && M.dodge.lands !== k.a.until)) { M.dodge = { id: k.a.id, lands: k.a.until, t: sim.tick, go: Math.max(sim.tick + S.react + R.int(6), k.a.form === 'aim' ? k.a.until - 12 + R.int(12) : S.poise ? k.a.until - 3 + Math.round((R() - 0.5) * 20 * (1 - S.poise)) : 0), will: R() < S.dodge, side: R() < 0.5 ? 1 : -1, tool: R() < S.tools * 0.35 }; }
+      if (!M.dodge || M.dodge.id !== k.a.id || (k.a.step === 0 && M.dodge.lands !== k.a.until)) { M.dodge = { id: k.a.id, lands: k.a.until, t: sim.tick, go: Math.max(sim.tick + S.react + R.int(6), k.a.form === 'aim' ? k.a.until - 12 + R.int(12) : S.poise ? k.a.until - 3 + Math.round((R() - 0.5) * 20 * (1 - S.poise)) : 0), will: R() < S.dodge, side: R() < 0.5 ? 1 : -1, tool: R() < S.tools * 0.35, meet: (k.a.form === 'swing' || (k.a.form === 'lunge' && p.weapon === 'baton')) && R() < (S.fight || 0) * 0.45 ? Math.round((R() - 0.5) * 22 * (1 - S.fight)) : null }; }
       const D = M.dodge, dx = p.x - k.a.x, dy = p.y - k.a.y, d = hypot(dx, dy) || 1;
+      if (D.meet !== null && p.weapon !== 'stun' && p.blow === '') { const B = ARMS[p.weapon || 'shove']; if (sim.tick >= k.a.until - B.up - 3 + D.meet && d < B.reach + 24) { D.meet = null; D.will = false; input.strike = true; input.aimX = k.a.x; input.aimY = k.a.y; return input; } if (d < 70) return input; } // stand and meet it
       if (D.will && sim.tick >= D.go) { if (p.energy < 0.34 && D.tool && p.tools.pulse > 0) { input.tool = 'pulse'; } let ux = dx / d * 0.35 - dy / d * D.side, uy = dy / d * 0.35 + dx / d * D.side; if (!sim.world.strideClear(open, p.x, p.y, p.x + ux * 60, p.y + uy * 60)) { D.side = -D.side; ux = dx / d * 0.6 - dy / d * D.side; uy = dy / d * 0.6 + dx / d * D.side; } steer(ux, uy); input.dash = p.energy >= 0.34 && sim.tick % 4 < 2; return input; }
     }
     // ---- being chased
     if (hot && !S.rush) {
       if (M.scare < 0) M.scare = sim.tick + S.react; if (sim.tick >= M.scare) {
-        M.mode = 'flee'; const hunters = live.filter((k) => k.hot && k.sec).sort((a, b) => a.d - b.d); let seen = false; for (const k of hunters) if (k.a.sees) seen = true;
+        M.mode = 'flee'; const hunters = live.filter((k) => k.hot && k.sec).sort((a, b) => a.d - b.d); let seen = false; for (const k of hunters) if (k.a.sees || sim.tick - k.a.seenT < 26) seen = true; // no use hiding from somebody who is right behind you
+        if (!seen && S.tools * 2 > R() * 9 && sim.tick > M.toolAt && hd > 80 && sim.hides.some((q) => q.blown <= sim.tick && q.actor < 0 && hypot(q.sx - p.x, q.sy - p.y) < 34)) { M.toolAt = sim.tick + 400; input.strike = true; } // slam one, and be gone
         if (S.tools > R() * 9 && sim.tick > M.toolAt && p.tools.pulse > 0 && hd < 100 && (hunters.length > 1 || p.energy < 0.34 || p.health < 2)) { M.toolAt = sim.tick + 300; input.tool = 'pulse'; }
         const h = !seen && R() < S.hide ? freeHide(sim, 130) : null; if (h && hd > 60) { M.toHide = { id: h.id, until: sim.tick + 120 }; }
         const duct = S.hide > 0.5 && hd > 45 ? sim.vents.find((v) => hypot(v.outX - p.x, v.outY - p.y) < 130 && hypot(v.outX - hot.a.x, v.outY - hot.a.y) > 60) : null; // down the duct
@@ -208,7 +233,9 @@ export function makeBot(skill = 'average', seed = 1) {
     } else if (q && (q.kind === 'key' || q.kind === 'vault' || (q.kind === 'loot' && S.care > 2 && !lock))) {
       const left = q.need * (1 - p.hold) * 60, wary = p.seen > 0 && (S.care > 2 ? p.heat + Math.max(0, p.heat - M.warm) / 12 * left > (S.care > 6 ? 0.92 : 0.75) : p.heat > S.leave); if (!wary || (q.kind === 'vault' && p.hold > 0.75)) { input.interact = true; if (q.kind === 'vault') input.sneak = softly(p, live, sim.vault); return input; }
     }
+    if (q && q.kind === 'arm' && q.id >= POCKET && S.fight > 0.15 && p.heat < 0.3) { input.interact = true; return input; } // they will not miss it
     if (q && q.kind === 'pick' && (G.kind !== 'exit' || crosses(sim, q.id))) { input.interact = true; return input; }
+    if (q && q.kind === 'drag' && S.tidy && !hot && !late) { if (!M.left.has(q.id)) M.left.set(q.id, R() < S.tidy && Boolean(nook(sim, 300))); if (M.left.get(q.id)) { input.interact = sim.tick % 4 < 2; return input; } }
     if (q && q.kind === 'takedown' && S.takedown > 0 && !M.no?.has?.(q.id) ) { if (R() < S.takedown * 0.12) { input.interact = true; return input; } }
     if (sim.tick - M.planAt > (S.look < 12 ? 18 : S.look < 25 ? 30 : 48) && !plan(sim, G.x, G.y)) { const v = wayOut(sim); if (v) { if (q?.kind === 'vent' && q.id === v.id) { M.planAt = -999; input.interact = true; return input; } plan(sim, v.outX, v.outY); if (M.plan.length < 2) steer(v.x - p.x, v.y - p.y); M.planAt = -999; if (follow(sim) || input.moveX || input.moveY) { unstick(sim); return input; } } }
     const trouble = ahead(sim, S.ahead), here = riskAt(sim, p.x, p.y);
@@ -230,6 +257,16 @@ export function makeBot(skill = 'average', seed = 1) {
   function toHide(sim) {
     const h = sim.hides[M.toHide.id], p = sim.player; if (h.actor >= 0 || h.blown > sim.tick) { M.toHide = null; return input; } if (p.prompt?.kind === 'hide') { input.interact = sim.tick % 4 < 2; return input; }
     if (M.gx !== h.sx || M.gy !== h.sy || sim.tick - M.planAt > 40) plan(sim, h.sx, h.sy); if (!follow(sim)) steer(h.x - p.x, h.y - p.y); return input;
+  }
+  // Hands full: to the nearest place that takes somebody, or down where they are when there is no time for it.
+  function nook(sim, far) {
+    const w = sim.world, p = sim.player, f = w.field(open, p.x, p.y); let b = null, bd = far; const at = (kind, o, x, y, more) => { const c = w.nearOpen(open, x, y, 3), d = c < 0 ? 1e9 : f[c] + more; if (d < bd) { bd = d; b = { kind, id: o.id, x, y, px: o.x, py: o.y }; } };
+    for (const h of sim.hides) if (h.actor < 0 && h.blown <= sim.tick) at('stash', h, h.sx, h.sy, 0); for (const c of sim.chutes) at('chute', c, c.sx, c.sy, 60); for (const s of sim.seats) if (sim.spotBy[s.id] < 0) at('seat', s, s.x, s.y, 90); return b;
+  }
+  function tidy(sim, rushed) {
+    const p = sim.player, q = p.prompt; if (!M.load) M.load = { to: nook(sim, 480), until: sim.tick + 720 };
+    if (rushed || !M.load.to || sim.tick > M.load.until || (q && q.kind !== 'drop')) { input.interact = sim.tick % 4 < 2; if (q && q.kind === 'drop') M.left.set(p.carrying, false); return input; }
+    const to = M.load.to; if (M.gx !== to.x || M.gy !== to.y || sim.tick - M.planAt > 40) plan(sim, to.x, to.y); if (!follow(sim)) steer(to.px - p.x, to.py - p.y); unstick(sim); return input;
   }
   function shade(sim) { const w = sim.world, p = sim.player; let b = null, bs = 1e9; const cx = (p.x / 8) | 0, cy = (p.y / 8) | 0; for (let i = 0; i < 60; i++) { const u = cx + R.int(33) - 16, v = cy + R.int(33) - 16; if (u < 0 || v < 0 || u >= w.nw || v >= w.nh) continue; const c = v * w.nw + u; if (!open[c]) continue; const s = hypot(u - cx, v - cy) * 8 + risk[c] / S.care * 320; if (s < bs) { bs = s; b = { x: (u + 0.5) * 8, y: (v + 0.5) * 8 }; } } return b; }
   function distract(sim) { // toss something past whoever is in the way

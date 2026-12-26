@@ -34,8 +34,8 @@ export class Page {
     on(this.canvas, 'pointerdown', (e) => {
       app.audio.unlock(); const [x, y] = at(e);
       if (!app.playing) return;
-      e.preventDefault();
-      if (e.pointerType === 'mouse') { app.input.device = 'keys'; app.ui.device = 'keys'; if (!app.watching) app.input.press(e.button === 2 ? 'nextTool' : 'tool', 'keys'); return; }
+      e.preventDefault(); if (app.ending) { app.input.taps.add('go'); return; }
+      if (e.pointerType === 'mouse') { app.input.device = 'keys'; app.ui.device = 'keys'; if (!app.watching) app.input.press(e.button === 2 ? 'tool' : 'strike', 'keys', true); return; }
       try { this.canvas.setPointerCapture(e.pointerId); } catch { /* already gone */ }
       const action = app.touchAt(x, y);
       if (action || (x < app.ui.w * 0.55 && !app.watching)) app.input.touchStart(e.pointerId, x, y, action, 26);
@@ -50,7 +50,7 @@ export class Page {
     const { app } = this, id = item.id; let n;
     if (item.kind === 'range') { n = el('input', { type: 'range' }); n.addEventListener('input', () => app.slide(id, Number(n.value))); }
     else if (item.kind === 'text') { n = el('input', { type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 200 }); n.addEventListener('input', () => app.type(id, n.value)); }
-    else { n = el('button', { type: 'button' }); n.addEventListener('click', (e) => { app.press(id); if (e.detail) n.blur(); }); if (item.kind === 'toggle') n.setAttribute('role', 'switch'); }
+    else { n = el('button', { type: 'button' }); n.addEventListener('click', (e) => { if (!app.hasty) app.press(id); if (e.detail) n.blur(); }); if (item.kind === 'toggle') n.setAttribute('role', 'switch'); }
     n.className = `c ${item.kind}`;
     n.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') app.ui.hover = id; });
     n.addEventListener('pointerleave', () => { if (app.ui.hover === id) app.ui.hover = null; if (app.ui.down === id) app.ui.down = null; });
