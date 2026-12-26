@@ -151,23 +151,28 @@ Buildings come from seeds, and three sets never overlap: training from 1,000,000
 
 | Player | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 | 4 | 4.5 | 5 | 5.5 | 6 | Score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| the trained agent, as the page plays it | 100% | 100% | 98% | 94% | 90% | 80% | 62% | 44% | 38% | 16% | 18% | 67.3% |
-| `skilled`: the script that taught it | 100% | 100% | 94% | 80% | 64% | 60% | 34% | 28% | 20% | 10% | 8% | 54.4% |
-| `expert`: the game's own scripted player | 86% | 72% | 56% | 40% | 32% | 16% | 4% | 4% | 0% | 2% | 0% | 28.4% |
-| `careful`: sneaks, waits, hides, dodges | 62% | 44% | 42% | 36% | 16% | 14% | 12% | 2% | 4% | 2% | 0% | 21.3% |
-| `walker`: takes the route, ignores everyone | 18% | 24% | 6% | 6% | 4% | 0% | 0% | 0% | 0% | 0% | 0% | 5.3% |
+| Prodigy, the trained agent, as the page plays it | 100% | 100% | 98% | 82% | 80% | 60% | 50% | 26% | 34% | 12% | 12% | 59.5% |
+| `skilled`: the script that taught it | 98% | 98% | 86% | 84% | 64% | 44% | 26% | 22% | 22% | 6% | 0% | 50.0% |
+| `expert`: the game's own scripted player | 76% | 56% | 54% | 32% | 14% | 6% | 4% | 2% | 0% | 0% | 0% | 22.2% |
+| `careful`: sneaks, waits, hides, dodges | 44% | 30% | 10% | 10% | 2% | 6% | 0% | 0% | 0% | 2% | 0% | 9.5% |
+| `walker`: takes the route, ignores everyone | 8% | 12% | 0% | 2% | 0% | 2% | 0% | 0% | 0% | 0% | 0% | 2.2% |
 
-The test set, scored on 24 December with the rules and buildings of that day. With 50 nights a point, one cell can be off by 14
-either way and the score by 4. Change the rules and every row has to be scored again.
+The test set, scored on 26 December with the rules and buildings of that day. With 50 nights a point, one cell can be off by 14
+either way and the score by 4. Change the rules and every row has to be scored again. The new hiding places, body checks and
+fights cost everybody: on the rules of 24 December, the ones Prodigy practised on, the five scored 67.3, 54.4, 28.4, 21.3 and 5.3%.
 
 A policy draws its moves at random by its own odds unless you ask for `--greedy`, which always takes the likeliest. The page
-is greedy, so its agent is scored that way (drawn at random it scores 62.4%). Python and the page agree night for night: 240
-validation nights with the file the page loads ended the same way in the same second in both.
+is greedy, so its agent is scored that way. Python and the page agree night for night: 240 validation nights with the file the
+page loads ended the same way in the same second in both, on the rules of 24 December.
+
+Scout, who opens watch mode, is not in this table. It plays from 840 numbers and a memory of its own, not from this observation;
+`node web/arcade/src/heist/rl/nights.mjs scout,trained` scores it and Prodigy on the same nights.
 
 ## What the trained agent learned
 
-It practised for 2 hours and 14 minutes on four cores, 21.1 million decisions, counted from nothing. Its wins on 60 validation
-nights a setting along the way, with moves drawn at random as in practice:
+This part and the two after it tell how Prodigy was made, in numbers from the rules of 24 December. It practised for 2 hours and
+14 minutes on four cores, 21.1 million decisions, counted from nothing. Its wins on 60 validation nights a setting along the way,
+with moves drawn at random as in practice:
 
 | After | Decisions | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
@@ -175,7 +180,7 @@ nights a setting along the way, with moves drawn at random as in practice:
 | 28 minutes, lessons over | 5.8 million | 98% | 68% | 32% | 20% |
 | 43 minutes, alone since | 9.1 million | 92% | 77% | 35% | 23% |
 | 84 minutes | 15.3 million | 93% | 77% | 47% | 23% |
-| 134 minutes, the agent on the page | 21.1 million | 97% | 92% | 48% | 30% |
+| 134 minutes, Prodigy | 21.1 million | 97% | 92% | 48% | 30% |
 
 The practice took it past its teacher: 90 to 64% at 3 and 62 to 34% at 4 on the test set, while it is seen for 34 seconds a night
 at 3 against the teacher's 63. Above 5 it still loses more than four nights in five.
@@ -183,7 +188,7 @@ at 3 against the teacher's 63. Above 5 it still loses more than four nights in f
 ## Learning from a player first
 
 Learning from nothing stalls near difficulty 2: one mistake ends a night, and the win is two thousand decisions or more
-away. So the agent on the page began by copying.
+away. So Prodigy began by copying.
 
 ```bash
 python scripts/heist_imitate.py --minutes 25 --out runs/lessons      # a scripted player sits beside it and says what it would do
@@ -269,8 +274,8 @@ a learner is busy with its update, which is how `heist_train.py` never waits.
   policy, and the policy as it was at each whole lesson.
 * `node web/arcade/src/heist/rl/clip.mjs out.mp4 --players a.json,careful --rung 6 --seed 100002 --look game` films players
   side by side. Players are scripted ones, exported policies or saved runs.
-* In the browser, `rl/pilot.js` lets any of them play the page's own game. Watch mode shows the trained agent, `new Pilot(BRAIN)`
-  with the file in `brain.js`. `new Pilot("skilled")` is the script that taught it, and `new Pilot(file)` takes any exported policy
+* In the browser, `rl/pilot.js` lets any of them play the page's own game. Watch mode opens with Scout, from `scout/`,
+  and shows Prodigy as `new Pilot(BRAIN)` with the file in `brain.js`. `new Pilot("skilled")` is the script that taught Prodigy, and `new Pilot(file)` takes any exported policy
   or saved run. A check puts everyone a pilot has neither seen nor heard somewhere else and demands that it never moves
   differently.
 * An exported policy is JSON (or a module, if its name ends in `.js`), one byte a weight, about half a megabyte for a network of 384 and 192. It picks the same action
@@ -295,7 +300,9 @@ a learner is busy with its update, which is how `heist_train.py` never waits.
 | `adapter.js` | the only file that knows the names the rules use |
 | `bots.js`, `teacher.js` | scripted players that see what an agent sees, and the one that sits beside a learner |
 | `policy.js`, `pilot.js` | a trained network, watch mode |
-| `brain.js` | the trained agent that watch mode shows, written by `Policy.export` |
+| `brain.js` | Prodigy, written by `Policy.export` |
+| `scout/` | Scout: what it senses, its memory and its weights. It plays here; it was trained elsewhere |
+| `nights.mjs` | scores the agents of watch mode on the same fresh nights |
 | `curves.js` | e to the x from plain arithmetic, so browsers agree on the last digit |
 | `replay.js`, `clip.mjs`, `overlay.js` | recordings, films, what the agent sees |
 | `curve.mjs` | the learning curve as a picture |
